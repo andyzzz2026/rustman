@@ -18,11 +18,13 @@ use crate::response_model::ParsedResponseBody;
 /// Background tabs inactive longer than this drop their parsed AST/highlight buffers.
 pub const TAB_SUSPEND_AFTER: Duration = Duration::from_secs(300);
 
-/// Active view shown inside the right collapsible drawer.
+/// Active view displayed in the center workspace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RightDrawerMode {
-    Snippet,
-    Environments,
+pub enum ActiveWorkspaceView {
+    /// A request tab (`RequestTab::id`).
+    Request(Uuid),
+    /// An environment editor tab (`Environment::id`).
+    Environment(Uuid),
 }
 
 /// Active panel mode inside the left sidebar.
@@ -261,6 +263,10 @@ pub enum PromptAction {
         collection_id: Uuid,
         request_id: Uuid,
     },
+    NewEnvironment,
+    RenameEnvironment {
+        env_id: Uuid,
+    },
 }
 
 impl PromptAction {
@@ -272,6 +278,8 @@ impl PromptAction {
             Self::RenameCollection { .. } => "Rename Collection",
             Self::RenameFolder { .. } => "Rename Folder",
             Self::RenameRequest { .. } => "Rename Request",
+            Self::NewEnvironment => "New Environment",
+            Self::RenameEnvironment { .. } => "Rename Environment",
         }
     }
 
@@ -280,9 +288,11 @@ impl PromptAction {
             Self::NewCollection => "e.g. Payments API",
             Self::NewFolder { .. } => "e.g. Webhooks",
             Self::NewRequest { .. } => "e.g. List Invoices",
+            Self::NewEnvironment => "e.g. Staging",
             Self::RenameCollection { .. }
             | Self::RenameFolder { .. }
-            | Self::RenameRequest { .. } => "Enter new name",
+            | Self::RenameRequest { .. }
+            | Self::RenameEnvironment { .. } => "Enter new name",
         }
     }
 }

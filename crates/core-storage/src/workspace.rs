@@ -129,6 +129,23 @@ impl WorkspaceStore {
         Ok(path)
     }
 
+    /// Renames an environment on disk by writing the updated file atomically and removing the
+    /// previous slug file if its path changed.
+    pub fn rename_environment(
+        &self,
+        old_name: &str,
+        updated: &Environment,
+    ) -> Result<PathBuf, StorageError> {
+        let new_path = self.save_environment(updated)?;
+        if let Ok(old_path) = self.environment_path(old_name)
+            && old_path != new_path
+            && old_path.exists()
+        {
+            fs::remove_file(&old_path).map_err(|source| io_err(&old_path, source))?;
+        }
+        Ok(new_path)
+    }
+
     /// Deletes an environment by name.
     pub fn delete_environment(&self, name: &str) -> Result<(), StorageError> {
         let path = self.environment_path(name)?;
@@ -197,6 +214,23 @@ impl WorkspaceStore {
         write_yaml_atomic(&dir.join(COLLECTION_FILE), &meta)?;
         write_items_recursive(&dir, &collection.items)?;
         Ok(dir)
+    }
+
+    /// Renames a collection on disk by saving the updated directory and removing the old slug
+    /// directory if its path changed.
+    pub fn rename_collection(
+        &self,
+        old_name: &str,
+        updated: &Collection,
+    ) -> Result<PathBuf, StorageError> {
+        let new_dir = self.save_collection(updated)?;
+        if let Ok(old_dir) = self.collection_dir(old_name)
+            && old_dir != new_dir
+            && old_dir.exists()
+        {
+            fs::remove_dir_all(&old_dir).map_err(|source| io_err(&old_dir, source))?;
+        }
+        Ok(new_dir)
     }
 
     /// Deletes a collection directory and all of its nested folders/requests.

@@ -107,6 +107,50 @@ fn yaml_environment_and_collection_crud_roundtrip() {
 }
 
 #[test]
+fn rename_environment_and_collection_remove_old_slugs() {
+    let temp = TempDir::new().expect("tempdir");
+    let store = WorkspaceStore::open(temp.path()).expect("open workspace");
+
+    let mut env = Environment::new("aaa");
+    env.variables
+        .push(EnvVariable::new("base_url", "https://aaa.example.com"));
+    let old_env_path = store.save_environment(&env).expect("save env");
+    assert!(old_env_path.exists());
+
+    env.name = "Staging Env".into();
+    let new_env_path = store
+        .rename_environment("aaa", &env)
+        .expect("rename environment");
+    assert!(new_env_path.exists());
+    assert!(
+        !old_env_path.exists(),
+        "old environment file should be removed"
+    );
+    let envs = store.list_environments().expect("list envs");
+    assert_eq!(envs.len(), 1);
+    assert_eq!(envs[0].name, "Staging Env");
+
+    let mut col = Collection::new("Old Service");
+    let req = RequestSpec::new(HttpMethod::Get, "{{base_url}}/ping");
+    col.items.push(CollectionItem::Request(Box::new(req)));
+    let old_col_dir = store.save_collection(&col).expect("save col");
+    assert!(old_col_dir.exists());
+
+    col.name = "New Service".into();
+    let new_col_dir = store
+        .rename_collection("Old Service", &col)
+        .expect("rename collection");
+    assert!(new_col_dir.exists());
+    assert!(
+        !old_col_dir.exists(),
+        "old collection directory should be removed"
+    );
+    let cols = store.list_collections().expect("list cols");
+    assert_eq!(cols.len(), 1);
+    assert_eq!(cols[0].name, "New Service");
+}
+
+#[test]
 fn sanitize_name_handles_windows_reserved_and_special_chars() {
     assert_eq!(
         sanitize_name("My API: v2/beta*").expect("ok"),

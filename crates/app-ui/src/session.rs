@@ -16,6 +16,8 @@ pub struct SessionState {
     pub tabs: Vec<SavedTab>,
     pub active_tab_index: usize,
     pub active_env_id: Option<Uuid>,
+    #[serde(default)]
+    pub open_env_tabs: Vec<Uuid>,
     pub sidebar_open: bool,
     pub drawer_open: bool,
 }
@@ -46,6 +48,7 @@ impl SessionState {
         tabs: &[RequestTab],
         active_tab_id: Uuid,
         active_env_id: Option<Uuid>,
+        open_env_tabs: &[Uuid],
         sidebar_open: bool,
         drawer_open: bool,
     ) -> Self {
@@ -84,6 +87,7 @@ impl SessionState {
             tabs: saved_tabs,
             active_tab_index,
             active_env_id,
+            open_env_tabs: open_env_tabs.to_vec(),
             sidebar_open,
             drawer_open,
         }
@@ -132,8 +136,14 @@ mod tests {
         let active_id = col_tab.id;
         let env_id = Uuid::new_v4();
 
-        let state =
-            SessionState::from_shell(&[scratch, col_tab], active_id, Some(env_id), true, false);
+        let state = SessionState::from_shell(
+            &[scratch, col_tab],
+            active_id,
+            Some(env_id),
+            &[env_id],
+            true,
+            false,
+        );
         state.save_atomic(&dir).expect("save session");
 
         let loaded = SessionState::load(&dir).expect("load session");
@@ -141,6 +151,7 @@ mod tests {
         assert_eq!(loaded.tabs.len(), 2);
         assert_eq!(loaded.active_tab_index, 1);
         assert_eq!(loaded.active_env_id, Some(env_id));
+        assert_eq!(loaded.open_env_tabs, vec![env_id]);
         assert!(loaded.sidebar_open);
         assert!(!loaded.drawer_open);
 

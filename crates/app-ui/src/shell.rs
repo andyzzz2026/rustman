@@ -41,9 +41,10 @@ use crate::response_model::{ResponseBodyMode, ResponseTab};
 use crate::runtime;
 use crate::session::{SavedTab, SessionState};
 use crate::state::{
-    PromptAction, RequestEditorTab, RequestTab, RightDrawerMode, SidebarMode, TAB_SUSPEND_AFTER,
-    TabSource, default_workspace_dir, find_folder_mut, find_request_in_collection,
-    find_request_mut, load_workspace, remove_folder, remove_request, truncate_chars,
+    ActiveWorkspaceView, PromptAction, RequestEditorTab, RequestTab, SidebarMode,
+    TAB_SUSPEND_AFTER, TabSource, default_workspace_dir, find_folder_mut,
+    find_request_in_collection, find_request_mut, load_workspace, remove_folder, remove_request,
+    truncate_chars,
 };
 use crate::theme::ObsidianTheme;
 
@@ -91,17 +92,18 @@ pub struct RustmanShell {
 
     // UI navigation state
     sidebar_mode: SidebarMode,
-    sidebar_open: bool,
+    pub(crate) sidebar_open: bool,
     pub(crate) drawer_open: bool,
-    pub(crate) drawer_mode: RightDrawerMode,
     pub(crate) expanded_collections: HashSet<Uuid>,
     expanded_folders: HashSet<Uuid>,
     pub(crate) active_request_tab: RequestEditorTab,
     pub(crate) status_notice: Option<String>,
 
-    // Open request tabs
+    // Open request & environment tabs
     pub(crate) tabs: Vec<RequestTab>,
     pub(crate) active_tab_id: Uuid,
+    pub(crate) open_env_tabs: Vec<Uuid>,
+    pub(crate) active_view: ActiveWorkspaceView,
 
     // Response Viewer & Snippet Drawer state
     pub(crate) active_response_tab: ResponseTab,
@@ -179,6 +181,16 @@ impl RustmanShell {
         }
 
         let (tabs, active_tab_id) = restore_tabs_from_session(session.as_ref(), &collections);
+        let open_env_tabs: Vec<Uuid> = session
+            .as_ref()
+            .map(|s| {
+                s.open_env_tabs
+                    .iter()
+                    .copied()
+                    .filter(|id| environments.iter().any(|e| e.id == *id))
+                    .collect()
+            })
+            .unwrap_or_default();
         let initial_url = tabs
             .iter()
             .find(|t| t.id == active_tab_id)
@@ -270,6 +282,7 @@ impl RustmanShell {
         focus_handle.focus(window, cx);
 
         let editor = RequestEditorInputs::new(window, cx);
+        let env_manager = EnvManagerState::new(window, cx);
         let response_editor = cx.new(|cx| {
             EditorState::new(window, cx)
                 .language("json")
@@ -290,13 +303,14 @@ impl RustmanShell {
             sidebar_mode: SidebarMode::Collections,
             sidebar_open,
             drawer_open,
-            drawer_mode: RightDrawerMode::Snippet,
             expanded_collections,
             expanded_folders,
             active_request_tab: RequestEditorTab::Params,
             status_notice: None,
             tabs,
             active_tab_id,
+            open_env_tabs,
+            active_view: ActiveWorkspaceView::Request(active_tab_id),
             active_response_tab: ResponseTab::Body,
             response_body_mode: ResponseBodyMode::Json,
             response_search_open: false,
@@ -311,7 +325,7 @@ impl RustmanShell {
             palette_open: false,
             palette_selected_index: 0,
             palette_input,
-            env_manager: EnvManagerState::default(),
+            env_manager,
             pending_env_sync: false,
             url_input,
             prompt_action: None,
@@ -375,6 +389,7 @@ impl RustmanShell {
             &self.tabs,
             self.active_tab_id,
             self.active_env_id,
+            &self.open_env_tabs,
             self.sidebar_open,
             self.drawer_open,
         );
@@ -445,7 +460,8 @@ impl RustmanShell {
     }
 
     fn select_tab(&mut self, tab_id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        if self.active_tab_id == tab_id {
+        if self.active_view == ActiveWorkspaceView::Request(tab_id) && self.active_tab_id == tab_id
+        {
             return;
         }
         let mut reparse_target = None;
@@ -458,6 +474,7 @@ impl RustmanShell {
             return;
         }
         self.active_tab_id = tab_id;
+        self.active_view = ActiveWorkspaceView::Request(tab_id);
         self.sweep_suspended_tabs();
         self.sync_active_tab_views(window, cx);
         self.pending_response_sync = true;
@@ -471,11 +488,143 @@ impl RustmanShell {
     pub(crate) fn open_new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let tab = RequestTab::new_scratch();
         self.active_tab_id = tab.id;
+        self.active_view = ActiveWorkspaceView::Request(tab.id);
         self.tabs.push(tab);
         self.sweep_suspended_tabs();
         self.sync_active_tab_views(window, cx);
         self.persist_session();
         cx.notify();
+    }
+
+    pub(crate) fn open_environment_tab(
+        &mut self,
+        env_id: Uuid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.environments.iter().any(|e| e.id == env_id) {
+            return;
+        }
+        if !self.open_env_tabs.contains(&env_id) {
+            self.open_env_tabs.push(env_id);
+        }
+        self.active_view = ActiveWorkspaceView::Environment(env_id);
+        self.sync_env_manager_inputs(window, cx);
+        self.persist_session();
+        cx.notify();
+    }
+
+    pub(crate) fn close_environment_tab(
+        &mut self,
+        env_id: Uuid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pos) = self.open_env_tabs.iter().position(|id| *id == env_id) else {
+            return;
+        };
+        self.open_env_tabs.remove(pos);
+        if self.active_view == ActiveWorkspaceView::Environment(env_id) {
+            if let Some(&next_env_id) = self
+                .open_env_tabs
+                .get(pos.min(self.open_env_tabs.len().saturating_sub(1)))
+            {
+                self.active_view = ActiveWorkspaceView::Environment(next_env_id);
+                self.sync_env_manager_inputs(window, cx);
+            } else {
+                self.active_view = ActiveWorkspaceView::Request(self.active_tab_id);
+                self.sync_active_tab_views(window, cx);
+                self.pending_response_sync = true;
+            }
+        }
+        self.persist_session();
+        cx.notify();
+    }
+
+    pub(crate) fn set_active_environment(&mut self, env_id: Option<Uuid>, cx: &mut Context<Self>) {
+        self.active_env_id = env_id;
+        self.status_notice =
+            match env_id.and_then(|id| self.environments.iter().find(|e| e.id == id)) {
+                Some(env) => Some(format!("Active environment: '{}'", env.name)),
+                None => Some("No active environment".to_owned()),
+            };
+        self.persist_session();
+        cx.notify();
+    }
+
+    pub(crate) fn duplicate_environment(
+        &mut self,
+        env_id: Uuid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(source) = self.environments.iter().find(|e| e.id == env_id).cloned() else {
+            return;
+        };
+        let mut candidate = format!("{} Copy", source.name);
+        let mut suffix = 2usize;
+        while self
+            .environments
+            .iter()
+            .any(|e| e.name.eq_ignore_ascii_case(&candidate))
+        {
+            candidate = format!("{} Copy {suffix}", source.name);
+            suffix += 1;
+        }
+        let mut copy = Environment::new(candidate);
+        copy.variables = source
+            .variables
+            .into_iter()
+            .map(|mut v| {
+                v.id = Uuid::new_v4();
+                v
+            })
+            .collect();
+        let copy_id = copy.id;
+        let copy_name = copy.name.clone();
+        match self.workspace.save_environment(&copy) {
+            Ok(_) => {
+                self.environments.push(copy);
+                self.environments.sort_by_key(|e| e.name.to_lowercase());
+                self.status_notice = Some(format!("Duplicated environment '{copy_name}'"));
+                self.open_environment_tab(copy_id, window, cx);
+            }
+            Err(err) => {
+                self.status_notice = Some(format!("Duplicate failed: {err}"));
+                cx.notify();
+            }
+        }
+    }
+
+    pub(crate) fn delete_environment(
+        &mut self,
+        env_id: Uuid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pos) = self.environments.iter().position(|e| e.id == env_id) else {
+            return;
+        };
+        let name = self.environments[pos].name.clone();
+        match self.workspace.delete_environment(&name) {
+            Ok(_) => {
+                self.environments.remove(pos);
+                if self.active_env_id == Some(env_id) {
+                    self.active_env_id = self.environments.first().map(|e| e.id);
+                }
+                if self.open_env_tabs.contains(&env_id) {
+                    self.close_environment_tab(env_id, window, cx);
+                } else {
+                    self.persist_session();
+                }
+                self.status_notice = Some(format!("Deleted environment '{name}'"));
+                cx.notify();
+            }
+            Err(err) => {
+                self.status_notice = Some(format!("Delete failed: {err}"));
+                cx.notify();
+            }
+        }
     }
 
     pub(crate) fn open_collection_request(
@@ -500,6 +649,7 @@ impl RustmanShell {
         }
         let tab = RequestTab::from_collection_request(collection_id, req.clone());
         self.active_tab_id = tab.id;
+        self.active_view = ActiveWorkspaceView::Request(tab.id);
         self.tabs.push(tab);
         self.sweep_suspended_tabs();
         self.sync_active_tab_views(window, cx);
@@ -515,6 +665,7 @@ impl RustmanShell {
     ) {
         let tab = RequestTab::from_history(entry);
         self.active_tab_id = tab.id;
+        self.active_view = ActiveWorkspaceView::Request(tab.id);
         self.tabs.push(tab);
         self.sweep_suspended_tabs();
         self.sync_active_tab_views(window, cx);
@@ -537,6 +688,9 @@ impl RustmanShell {
         } else if self.active_tab_id == tab_id {
             let next_idx = pos.min(self.tabs.len() - 1);
             self.active_tab_id = self.tabs[next_idx].id;
+        }
+        if self.active_view == ActiveWorkspaceView::Request(tab_id) {
+            self.active_view = ActiveWorkspaceView::Request(self.active_tab_id);
         }
         self.sync_active_tab_views(window, cx);
         self.persist_session();
@@ -641,7 +795,7 @@ impl RustmanShell {
             if let Err(err) = self.workspace.save_environment(&env) {
                 self.status_notice = Some(format!("Failed to persist env update: {err}"));
             }
-            if self.active_env_id == Some(env_id) {
+            if self.editing_env_id() == Some(env_id) {
                 self.pending_env_sync = true;
             }
         }
@@ -866,7 +1020,7 @@ impl RustmanShell {
         self.pending_env_sync = true;
     }
 
-    fn open_prompt(
+    pub(crate) fn open_prompt(
         &mut self,
         action: PromptAction,
         initial: &str,
@@ -962,8 +1116,10 @@ impl RustmanShell {
             }
             PromptAction::RenameCollection { collection_id } => {
                 if let Some(col) = self.collections.iter_mut().find(|c| c.id == collection_id) {
+                    let old_name = col.name.clone();
                     col.name = value;
-                    if let Err(err) = self.workspace.save_collection(col) {
+                    if let Err(err) = self.workspace.rename_collection(&old_name, col) {
+                        col.name = old_name;
                         self.status_notice = Some(format!("Rename failed: {err}"));
                     }
                 }
@@ -1000,6 +1156,39 @@ impl RustmanShell {
                         }
                     }
                 }
+            }
+            PromptAction::NewEnvironment => {
+                if self
+                    .environments
+                    .iter()
+                    .any(|e| e.name.eq_ignore_ascii_case(&value))
+                {
+                    self.status_notice = Some(format!("Environment '{value}' already exists"));
+                } else {
+                    let env = Environment::new(value);
+                    let env_id = env.id;
+                    let env_name = env.name.clone();
+                    match self.workspace.save_environment(&env) {
+                        Ok(_) => {
+                            self.environments.push(env);
+                            self.environments.sort_by_key(|e| e.name.to_lowercase());
+                            if self.active_env_id.is_none() {
+                                self.active_env_id = Some(env_id);
+                            }
+                            if !self.open_env_tabs.contains(&env_id) {
+                                self.open_env_tabs.push(env_id);
+                            }
+                            self.active_view = ActiveWorkspaceView::Environment(env_id);
+                            self.pending_env_sync = true;
+                            self.persist_session();
+                            self.status_notice = Some(format!("Created environment '{env_name}'"));
+                        }
+                        Err(err) => self.status_notice = Some(format!("Save failed: {err}")),
+                    }
+                }
+            }
+            PromptAction::RenameEnvironment { env_id } => {
+                self.rename_environment_by_id(env_id, value, cx);
             }
         }
         cx.notify();
@@ -1154,7 +1343,7 @@ impl RustmanShell {
                     .overflow_x_scroll()
                     .children(self.tabs.iter().map(|tab| {
                         let tab_id = tab.id;
-                        let is_active = tab_id == self.active_tab_id;
+                        let is_active = self.active_view == ActiveWorkspaceView::Request(tab_id);
                         let method = tab.spec.method;
                         let method_color = t.method_color(method);
                         let title = tab.display_title();
@@ -1222,6 +1411,83 @@ impl RustmanShell {
                                     .child(IconName::Close),
                             )
                     }))
+                    .children(self.open_env_tabs.iter().filter_map(|&env_id| {
+                        let env = self.environments.iter().find(|e| e.id == env_id)?;
+                        let is_viewing =
+                            self.active_view == ActiveWorkspaceView::Environment(env_id);
+                        let is_active_env = self.active_env_id == Some(env_id);
+                        let title = truncate_chars(&env.name, 22);
+
+                        Some(
+                            div()
+                                .id(SharedString::from(format!("env-tab-{env_id}")))
+                                .flex_shrink_0()
+                                .h(px(30.0))
+                                .px_2p5()
+                                .rounded(px(7.0))
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .cursor_pointer()
+                                .bg(if is_viewing {
+                                    t.bg_elevated
+                                } else {
+                                    gpui_kit::transparent_black()
+                                })
+                                .border_1()
+                                .border_color(if is_viewing {
+                                    t.border_focus
+                                } else {
+                                    t.border_hairline
+                                })
+                                .hover(|s| s.bg(t.bg_hover))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.open_environment_tab(env_id, window, cx);
+                                }))
+                                .child(
+                                    div()
+                                        .text_size(px(10.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(if is_active_env {
+                                            t.status_success
+                                        } else {
+                                            t.accent_cyan
+                                        })
+                                        .child("ENV"),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(12.0))
+                                        .text_color(if is_viewing {
+                                            t.text_primary
+                                        } else {
+                                            t.text_secondary
+                                        })
+                                        .child(title),
+                                )
+                                .when(is_active_env, |this| {
+                                    this.child(
+                                        div().size(px(6.0)).rounded_full().bg(t.status_success),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!("env-tab-close-{env_id}")))
+                                        .size(px(16.0))
+                                        .rounded(px(4.0))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_color(t.text_muted)
+                                        .hover(|s| s.bg(t.bg_hover).text_color(t.text_primary))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            cx.stop_propagation();
+                                            this.close_environment_tab(env_id, window, cx);
+                                        }))
+                                        .child(IconName::Close),
+                                ),
+                        )
+                    }))
                     .child(
                         div()
                             .id("new-tab-btn")
@@ -1284,9 +1550,7 @@ impl RustmanShell {
                                             let entity = entity.clone();
                                             move |_, _, cx| {
                                                 entity.update(cx, |this, cx| {
-                                                    this.active_env_id = None;
-                                                    this.pending_env_sync = true;
-                                                    cx.notify();
+                                                    this.set_active_environment(None, cx);
                                                 });
                                             }
                                         }),
@@ -1302,9 +1566,7 @@ impl RustmanShell {
                                             .checked(active_env_id == Some(env_id))
                                             .on_click(move |_, _, cx| {
                                                 entity.update(cx, |this, cx| {
-                                                    this.active_env_id = Some(env_id);
-                                                    this.pending_env_sync = true;
-                                                    cx.notify();
+                                                    this.set_active_environment(Some(env_id), cx);
                                                 });
                                             }),
                                     );
@@ -1955,23 +2217,87 @@ impl RustmanShell {
 
     fn render_environments_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
+        let entity = cx.entity();
+
         div()
             .flex()
             .flex_col()
             .gap_1()
+            // Section toolbar
             .child(
                 div()
                     .px_1()
                     .pb_1p5()
-                    .text_size(px(10.5))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.text_muted)
-                    .child("ENVIRONMENTS"),
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(px(10.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.text_muted)
+                            .child("ENVIRONMENTS"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .id("import-env-btn")
+                                    .px_1p5()
+                                    .py(px(2.0))
+                                    .rounded(px(4.0))
+                                    .cursor_pointer()
+                                    .text_size(px(10.5))
+                                    .text_color(t.text_secondary)
+                                    .hover(|s| s.bg(t.bg_hover).text_color(t.text_primary))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.import_postman_json(cx);
+                                    }))
+                                    .child("Import"),
+                            )
+                            .child(
+                                div()
+                                    .id("add-env-btn")
+                                    .size(px(20.0))
+                                    .rounded(px(4.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .text_color(t.text_secondary)
+                                    .hover(|s| s.bg(t.bg_hover).text_color(t.text_primary))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_prompt(
+                                            PromptAction::NewEnvironment,
+                                            "",
+                                            window,
+                                            cx,
+                                        );
+                                    }))
+                                    .child(IconName::Plus),
+                            ),
+                    ),
             )
+            .when(self.environments.is_empty(), |this| {
+                this.child(
+                    div()
+                        .px_2()
+                        .py_4()
+                        .text_size(px(12.0))
+                        .text_color(t.text_muted)
+                        .child("No environments yet. Click + to create one."),
+                )
+            })
             .children(self.environments.iter().map(|env| {
                 let env_id = env.id;
+                let env_name = env.name.clone();
                 let is_active = self.active_env_id == Some(env_id);
+                let is_viewing = self.active_view == ActiveWorkspaceView::Environment(env_id);
                 let var_count = env.variables.len();
+                let entity_ctx = entity.clone();
 
                 div()
                     .id(SharedString::from(format!("env-item-{env_id}")))
@@ -1981,40 +2307,125 @@ impl RustmanShell {
                     .flex()
                     .items_center()
                     .justify_between()
+                    .gap_2()
                     .cursor_pointer()
-                    .bg(if is_active {
+                    .bg(if is_viewing {
                         t.bg_elevated
                     } else {
                         gpui_kit::transparent_black()
                     })
                     .border_1()
-                    .border_color(if is_active {
+                    .border_color(if is_viewing {
                         t.border_focus
                     } else {
                         gpui_kit::transparent_black()
                     })
                     .hover(|s| s.bg(t.bg_hover))
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.active_env_id = Some(env_id);
-                        this.drawer_open = true;
-                        this.drawer_mode = RightDrawerMode::Environments;
-                        this.sync_env_manager_inputs(window, cx);
-                        cx.notify();
+                        this.open_environment_tab(env_id, window, cx);
                     }))
+                    .context_menu(move |menu, _, _| {
+                        let e1 = entity_ctx.clone();
+                        let e2 = entity_ctx.clone();
+                        let e3 = entity_ctx.clone();
+                        let e4 = entity_ctx.clone();
+                        let e5 = entity_ctx.clone();
+                        let rename_initial = env_name.clone();
+                        menu.item(
+                            PopupMenuItem::new("Open in Tab")
+                                .icon(IconName::Layers)
+                                .on_click(move |_, window, cx| {
+                                    e1.update(cx, |this, cx| {
+                                        this.open_environment_tab(env_id, window, cx);
+                                    });
+                                }),
+                        )
+                        .item(
+                            PopupMenuItem::new(if is_active {
+                                "Active Environment"
+                            } else {
+                                "Set as Active"
+                            })
+                            .icon(IconName::Check)
+                            .checked(is_active)
+                            .on_click(move |_, _, cx| {
+                                e2.update(cx, |this, cx| {
+                                    this.set_active_environment(Some(env_id), cx);
+                                });
+                            }),
+                        )
+                        .separator()
+                        .item(PopupMenuItem::new("Rename").on_click(move |_, window, cx| {
+                            let initial = rename_initial.clone();
+                            e3.update(cx, |this, cx| {
+                                this.open_prompt(
+                                    PromptAction::RenameEnvironment { env_id },
+                                    &initial,
+                                    window,
+                                    cx,
+                                );
+                            });
+                        }))
+                        .item(
+                            PopupMenuItem::new("Duplicate").on_click(move |_, window, cx| {
+                                e4.update(cx, |this, cx| {
+                                    this.duplicate_environment(env_id, window, cx);
+                                });
+                            }),
+                        )
+                        .separator()
+                        .item(
+                            PopupMenuItem::new("Delete")
+                                .danger()
+                                .icon(IconName::Trash)
+                                .on_click(move |_, window, cx| {
+                                    e5.update(cx, |this, cx| {
+                                        this.delete_environment(env_id, window, cx);
+                                    });
+                                }),
+                        )
+                    })
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(div().size(px(6.0)).rounded_full().bg(if is_active {
-                                t.status_success
-                            } else {
-                                t.text_muted
-                            }))
                             .child(
                                 div()
+                                    .id(SharedString::from(format!("env-set-active-{env_id}")))
+                                    .size(px(18.0))
+                                    .flex_shrink_0()
+                                    .rounded(px(4.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(t.bg_elevated))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        let next = if is_active { None } else { Some(env_id) };
+                                        this.set_active_environment(next, cx);
+                                    }))
+                                    .child(div().size(px(7.0)).rounded_full().bg(if is_active {
+                                        t.status_success
+                                    } else {
+                                        ObsidianTheme::tint(t.text_muted, 0.45)
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
                                     .text_size(px(12.5))
-                                    .text_color(if is_active {
+                                    .font_weight(if is_viewing || is_active {
+                                        FontWeight::MEDIUM
+                                    } else {
+                                        FontWeight::NORMAL
+                                    })
+                                    .text_color(if is_viewing || is_active {
                                         t.text_primary
                                     } else {
                                         t.text_secondary
@@ -2024,6 +2435,7 @@ impl RustmanShell {
                     )
                     .child(
                         div()
+                            .flex_shrink_0()
                             .text_size(px(11.0))
                             .text_color(t.text_muted)
                             .child(format!("{var_count} vars")),
@@ -2441,19 +2853,6 @@ impl Render for RustmanShell {
 
         let t = self.theme;
 
-        let center_split = v_resizable("center-req-res-split")
-            .child(
-                resizable_panel()
-                    .size(px(300.0))
-                    .size_range(px(180.0)..px(760.0))
-                    .child(self.render_request_editor(cx)),
-            )
-            .child(
-                resizable_panel()
-                    .size_range(px(160.0)..px(900.0))
-                    .child(self.render_response_viewer(cx)),
-            );
-
         let mut workspace_split = h_resizable("main-workspace-split");
         if self.sidebar_open {
             workspace_split = workspace_split.child(
@@ -2464,42 +2863,62 @@ impl Render for RustmanShell {
             );
         }
 
-        let content_area = if self.drawer_open {
-            div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .child(self.render_url_bar(cx))
-                .child(
-                    div().flex_1().min_h_0().px_4().pb_3().child(
-                        h_resizable("editor-drawer-split")
-                            .child(
-                                resizable_panel()
-                                    .size_range(px(420.0)..px(2400.0))
-                                    .child(div().size_full().pr_2().child(center_split)),
-                            )
-                            .child(
-                                resizable_panel()
-                                    .size(px(340.0))
-                                    .size_range(px(240.0)..px(640.0))
+        let content_area = match self.active_view {
+            ActiveWorkspaceView::Environment(env_id) => {
+                self.render_center_env_editor(env_id, cx).into_any_element()
+            }
+            ActiveWorkspaceView::Request(_) => {
+                let center_split = v_resizable("center-req-res-split")
+                    .child(
+                        resizable_panel()
+                            .size(px(300.0))
+                            .size_range(px(180.0)..px(760.0))
+                            .child(self.render_request_editor(cx)),
+                    )
+                    .child(
+                        resizable_panel()
+                            .size_range(px(160.0)..px(900.0))
+                            .child(self.render_response_viewer(cx)),
+                    );
+
+                if self.drawer_open {
+                    div()
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .child(self.render_url_bar(cx))
+                        .child(
+                            div().flex_1().min_h_0().px_4().pb_3().child(
+                                h_resizable("editor-drawer-split")
                                     .child(
-                                        div()
-                                            .size_full()
-                                            .pl_2()
-                                            .child(self.render_right_drawer(cx)),
+                                        resizable_panel()
+                                            .size_range(px(420.0)..px(2400.0))
+                                            .child(div().size_full().pr_2().child(center_split)),
+                                    )
+                                    .child(
+                                        resizable_panel()
+                                            .size(px(340.0))
+                                            .size_range(px(240.0)..px(640.0))
+                                            .child(
+                                                div()
+                                                    .size_full()
+                                                    .pl_2()
+                                                    .child(self.render_right_drawer(cx)),
+                                            ),
                                     ),
                             ),
-                    ),
-                )
-                .into_any_element()
-        } else {
-            div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .child(self.render_url_bar(cx))
-                .child(div().flex_1().min_h_0().px_4().pb_3().child(center_split))
-                .into_any_element()
+                        )
+                        .into_any_element()
+                } else {
+                    div()
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .child(self.render_url_bar(cx))
+                        .child(div().flex_1().min_h_0().px_4().pb_3().child(center_split))
+                        .into_any_element()
+                }
+            }
         };
 
         workspace_split = workspace_split.child(resizable_panel().child(content_area));
@@ -2522,10 +2941,14 @@ impl Render for RustmanShell {
             .on_action(cx.listener(|this, _: &NewTab, window, cx| {
                 this.open_new_tab(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
-                let id = this.active_tab_id;
-                this.close_tab(id, window, cx);
-            }))
+            .on_action(
+                cx.listener(|this, _: &CloseTab, window, cx| match this.active_view {
+                    ActiveWorkspaceView::Request(id) => this.close_tab(id, window, cx),
+                    ActiveWorkspaceView::Environment(env_id) => {
+                        this.close_environment_tab(env_id, window, cx)
+                    }
+                }),
+            )
             .on_action(cx.listener(|this, _: &ToggleDrawer, _, cx| {
                 this.drawer_open = !this.drawer_open;
                 cx.notify();
@@ -2560,6 +2983,7 @@ impl Drop for RustmanShell {
             &self.tabs,
             self.active_tab_id,
             self.active_env_id,
+            &self.open_env_tabs,
             self.sidebar_open,
             self.drawer_open,
         );

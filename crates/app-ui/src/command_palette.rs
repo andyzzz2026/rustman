@@ -9,7 +9,7 @@ use gpui_kit::{
 use uuid::Uuid;
 
 use crate::shell::RustmanShell;
-use crate::state::{RequestEditorTab, RightDrawerMode};
+use crate::state::{PromptAction, RequestEditorTab};
 use crate::theme::ObsidianTheme;
 
 /// Action executed when the user confirms a Command Palette item.
@@ -23,6 +23,7 @@ pub enum PaletteCommand {
         env_id: Uuid,
     },
     NewRequest,
+    NewEnvironment,
     ImportPostman,
     ToggleCodeSnippet,
     OpenEnvManager,
@@ -122,13 +123,20 @@ impl RustmanShell {
         }
 
         // Built-in actions
-        let actions: [(&str, &str, IconName, Option<&'static str>, PaletteCommand); 5] = [
+        let actions: [(&str, &str, IconName, Option<&'static str>, PaletteCommand); 6] = [
             (
                 "New Request",
                 "Tab · Open a blank request tab",
                 IconName::Plus,
                 Some("Ctrl+T"),
                 PaletteCommand::NewRequest,
+            ),
+            (
+                "New Environment",
+                "Workspace · Create a new environment and open its editor",
+                IconName::Layers,
+                None,
+                PaletteCommand::NewEnvironment,
             ),
             (
                 "Import Postman Collection",
@@ -145,8 +153,8 @@ impl RustmanShell {
                 PaletteCommand::ToggleCodeSnippet,
             ),
             (
-                "Open Environment Manager",
-                "Drawer · Edit and mask environment variables",
+                "Open Environment Editor",
+                "Tab · Edit environment variables in the center workspace",
                 IconName::Layers,
                 None,
                 PaletteCommand::OpenEnvManager,
@@ -240,30 +248,29 @@ impl RustmanShell {
                 self.open_collection_request(collection_id, &request, window, cx);
             }
             PaletteCommand::SwitchEnvironment { env_id } => {
-                self.active_env_id = Some(env_id);
-                if let Some(env) = self.environments.iter().find(|e| e.id == env_id) {
-                    self.status_notice = Some(format!("Switched environment to '{}'", env.name));
-                }
-                self.sync_env_manager_inputs(window, cx);
+                self.set_active_environment(Some(env_id), cx);
             }
             PaletteCommand::NewRequest => {
                 self.open_new_tab(window, cx);
+            }
+            PaletteCommand::NewEnvironment => {
+                self.open_prompt(PromptAction::NewEnvironment, "", window, cx);
             }
             PaletteCommand::ImportPostman => {
                 self.import_postman_json(cx);
             }
             PaletteCommand::ToggleCodeSnippet => {
-                if self.drawer_open && self.drawer_mode == RightDrawerMode::Snippet {
-                    self.drawer_open = false;
-                } else {
-                    self.drawer_open = true;
-                    self.drawer_mode = RightDrawerMode::Snippet;
-                }
+                self.drawer_open = !self.drawer_open;
             }
             PaletteCommand::OpenEnvManager => {
-                self.drawer_open = true;
-                self.drawer_mode = RightDrawerMode::Environments;
-                self.sync_env_manager_inputs(window, cx);
+                if let Some(env_id) = self
+                    .active_env_id
+                    .or_else(|| self.environments.first().map(|e| e.id))
+                {
+                    self.open_environment_tab(env_id, window, cx);
+                } else {
+                    self.open_prompt(PromptAction::NewEnvironment, "", window, cx);
+                }
             }
             PaletteCommand::OpenSettings => {
                 self.active_request_tab = RequestEditorTab::Settings;

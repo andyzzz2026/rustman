@@ -16,7 +16,6 @@ use gpui_kit::{
 };
 
 use crate::shell::RustmanShell;
-use crate::state::RightDrawerMode;
 use crate::theme::ObsidianTheme;
 
 impl RustmanShell {
@@ -54,12 +53,7 @@ impl RustmanShell {
 
     pub(crate) fn render_right_drawer(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
-        let mode = self.drawer_mode;
-        let snippet = if mode == RightDrawerMode::Snippet {
-            self.current_snippet()
-        } else {
-            String::new()
-        };
+        let snippet = self.current_snippet();
         let active_lang = self.snippet_language;
         let copied = self.snippet_copied;
         let weak = cx.entity().downgrade();
@@ -73,7 +67,7 @@ impl RustmanShell {
             .flex()
             .flex_col()
             .overflow_hidden()
-            // Header with Snippet / Envs switcher
+            // Header
             .child(
                 div()
                     .h(px(38.0))
@@ -88,76 +82,20 @@ impl RustmanShell {
                         div()
                             .flex()
                             .items_center()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .id("drawer-mode-snippet")
-                                    .px_2()
-                                    .py(px(3.0))
-                                    .rounded(px(5.0))
-                                    .cursor_pointer()
-                                    .text_size(px(12.0))
-                                    .font_weight(if mode == RightDrawerMode::Snippet {
-                                        FontWeight::MEDIUM
-                                    } else {
-                                        FontWeight::NORMAL
-                                    })
-                                    .bg(if mode == RightDrawerMode::Snippet {
-                                        t.bg_elevated
-                                    } else {
-                                        gpui_kit::transparent_black()
-                                    })
-                                    .text_color(if mode == RightDrawerMode::Snippet {
-                                        t.text_primary
-                                    } else {
-                                        t.text_secondary
-                                    })
-                                    .hover(|s| s.text_color(t.text_primary))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.drawer_mode = RightDrawerMode::Snippet;
-                                        cx.notify();
-                                    }))
-                                    .child("Snippet"),
-                            )
-                            .child(
-                                div()
-                                    .id("drawer-mode-envs")
-                                    .px_2()
-                                    .py(px(3.0))
-                                    .rounded(px(5.0))
-                                    .cursor_pointer()
-                                    .text_size(px(12.0))
-                                    .font_weight(if mode == RightDrawerMode::Environments {
-                                        FontWeight::MEDIUM
-                                    } else {
-                                        FontWeight::NORMAL
-                                    })
-                                    .bg(if mode == RightDrawerMode::Environments {
-                                        t.bg_elevated
-                                    } else {
-                                        gpui_kit::transparent_black()
-                                    })
-                                    .text_color(if mode == RightDrawerMode::Environments {
-                                        t.text_primary
-                                    } else {
-                                        t.text_secondary
-                                    })
-                                    .hover(|s| s.text_color(t.text_primary))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.drawer_mode = RightDrawerMode::Environments;
-                                        this.sync_env_manager_inputs(window, cx);
-                                        cx.notify();
-                                    }))
-                                    .child("Environment"),
-                            ),
+                            .gap_1p5()
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(t.text_primary)
+                            .child(div().text_color(t.accent_cyan).child(IconName::Code))
+                            .child("Code Snippet"),
                     )
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap_1p5()
-                            .children((mode == RightDrawerMode::Snippet).then(|| {
-                                // Language dropdown
+                            // Language dropdown
+                            .child(
                                 Button::new("snippet-lang-dropdown")
                                     .outline()
                                     .compact()
@@ -190,10 +128,10 @@ impl RustmanShell {
                                             }
                                             menu
                                         },
-                                    )
-                            }))
-                            .children((mode == RightDrawerMode::Snippet).then(|| {
-                                // Copy button
+                                    ),
+                            )
+                            // Copy button
+                            .child(
                                 div()
                                     .id("snippet-copy-btn")
                                     .px_2()
@@ -217,8 +155,8 @@ impl RustmanShell {
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.copy_snippet(cx);
                                     }))
-                                    .child(if copied { "Copied!" } else { "Copy" })
-                            }))
+                                    .child(if copied { "Copied!" } else { "Copy" }),
+                            )
                             // Collapse drawer button
                             .child(
                                 div()
@@ -239,10 +177,8 @@ impl RustmanShell {
                             ),
                     ),
             )
-            // Body: Snippet or Environment Variables Manager
-            .child(if mode == RightDrawerMode::Environments {
-                self.render_env_manager_body(cx).into_any_element()
-            } else {
+            // Body: live syntax-colored snippet
+            .child(
                 div()
                     .id("snippet-drawer-scroll")
                     .flex_1()
@@ -282,8 +218,7 @@ impl RustmanShell {
                                     .whitespace_nowrap()
                                     .child(line.to_owned())
                             })),
-                    )
-                    .into_any_element()
-            })
+                    ),
+            )
     }
 }
