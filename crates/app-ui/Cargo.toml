@@ -1,0 +1,28 @@
+[package]
+name = "app-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+core-model = { path = "../core-model" }
+core-http = { path = "../core-http" }
+core-storage = { path = "../core-storage" }
+core-codegen = { path = "../core-codegen" }
+core-script = { path = "../core-script" }
+gpui-kit.workspace = true
+mimalloc.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+uuid.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+bytes.workspace = true
+
+[target.'cfg(windows)'.build-dependencies]
+winres = "0.1"

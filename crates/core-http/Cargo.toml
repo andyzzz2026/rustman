@@ -1,0 +1,19 @@
+[package]
+name = "core-http"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+core-model = { path = "../core-model" }
+bytes.workspace = true
+reqwest.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+url.workspace = true
+uuid.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
