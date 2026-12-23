@@ -44,8 +44,14 @@ gpui-kit = "1.1.0"
 rquickjs = { version = "0.11", features = ["array-buffer"] }
 tempfile = "3"
 
+[profile.dev]
+opt-level = 0
+
+[profile.dev.package."*"]
+opt-level = 2
+
 [profile.release]
-opt-level = "z"
+opt-level = 3
 lto = true
 codegen-units = 1
 strip = true
