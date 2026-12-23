@@ -168,7 +168,11 @@ impl HttpEngine {
                 if err.is_timeout() {
                     HttpError::Timeout { timeout_ms }
                 } else {
-                    HttpError::Transport(err.to_string())
+                    let mut detail = format_error_chain(&err);
+                    if let Some(proxy) = proxy_url {
+                        detail.push_str(&format!(" (via proxy {proxy})"));
+                    }
+                    HttpError::Transport(detail)
                 }
             })?,
         };
@@ -237,12 +241,26 @@ fn build_client(
         .redirect(redirect_policy);
     if let Some(proxy_url) = proxy_url {
         let proxy = reqwest::Proxy::all(proxy_url)
-            .map_err(|err| HttpError::InvalidProxy(err.to_string()))?;
+            .map_err(|err| HttpError::InvalidProxy(format_error_chain(&err)))?;
         builder = builder.proxy(proxy);
     }
     builder
         .build()
-        .map_err(|err| HttpError::RequestBuild(err.to_string()))
+        .map_err(|err| HttpError::RequestBuild(format_error_chain(&err)))
+}
+
+fn format_error_chain(err: &dyn std::error::Error) -> String {
+    let mut msg = err.to_string();
+    let mut source = err.source();
+    while let Some(cause) = source {
+        let part = cause.to_string();
+        if !part.is_empty() && !msg.contains(&part) {
+            msg.push_str(": ");
+            msg.push_str(&part);
+        }
+        source = cause.source();
+    }
+    msg
 }
 
 const fn to_reqwest_method(method: HttpMethod) -> Method {
@@ -455,7 +473,7 @@ async fn read_body_with_spill(
                 biased;
                 () = cancel.cancelled() => return Err(HttpError::Cancelled),
                 () = tokio::time::sleep_until(deadline) => return Err(HttpError::Timeout { timeout_ms }),
-                res = response.chunk() => res.map_err(|err| HttpError::BodyRead(err.to_string()))?,
+                res = response.chunk() => res.map_err(|err| HttpError::BodyRead(format_error_chain(&err)))?,
             };
 
             let Some(chunk) = chunk_opt else {
@@ -568,4 +586,57 @@ fn parse_set_cookie(raw: &str) -> Option<CookieEntry> {
         secure,
         raw: raw.to_owned(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_error_chain;
+
+    #[derive(Debug)]
+    struct DummyError {
+        msg: &'static str,
+        source: Option<Box<DummyError>>,
+    }
+
+    impl std::fmt::Display for DummyError {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(self.msg)
+        }
+    }
+
+    impl std::error::Error for DummyError {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            self.source.as_deref().map(|s| s as _)
+        }
+    }
+
+    #[test]
+    fn format_error_chain_includes_nested_sources() {
+        let err = DummyError {
+            msg: "error sending request",
+            source: Some(Box::new(DummyError {
+                msg: "tcp connect error",
+                source: Some(Box::new(DummyError {
+                    msg: "connection refused",
+                    source: None,
+                })),
+            })),
+        };
+        assert_eq!(
+            format_error_chain(&err),
+            "error sending request: tcp connect error: connection refused"
+        );
+    }
+
+    #[test]
+    fn format_error_chain_skips_duplicate_message() {
+        let err = DummyError {
+            msg: "outer: inner",
+            source: Some(Box::new(DummyError {
+                msg: "inner",
+                source: None,
+            })),
+        };
+        assert_eq!(format_error_chain(&err), "outer: inner");
+    }
 }

@@ -36,6 +36,7 @@ use uuid::Uuid;
 
 use crate::editor_panel::RequestEditorInputs;
 use crate::env_manager::EnvManagerState;
+use crate::request_editor::{parse_url_query_params, strip_url_query};
 use crate::response_model::{ResponseBodyMode, ResponseTab};
 use crate::runtime;
 use crate::session::{SavedTab, SessionState};
@@ -644,6 +645,10 @@ impl RustmanShell {
             cx.notify();
             return;
         }
+        if self.pending_params_sync.take().is_some() || tab.spec.url != raw_url {
+            let synced_params = parse_url_query_params(&raw_url, &tab.spec.params);
+            tab.spec.params = synced_params;
+        }
         tab.spec.url = raw_url;
         tab.error = None;
         tab.pre_script_result = None;
@@ -695,9 +700,12 @@ impl RustmanShell {
                 runtime_vars: None,
             };
             let resolved = resolve_variables(&spec_raw, &var_ctx);
-            let spec_for_http = resolved.spec;
+            let mut spec_for_http = resolved.spec;
             let unresolved_vars = resolved.unresolved;
             let resolved_url = spec_for_http.url.clone();
+            // `tab.spec.url` mirrors enabled `tab.spec.params`; strip the query string here
+            // so `core-http::build_target_url` does not append duplicate query parameters.
+            spec_for_http.url = strip_url_query(&spec_for_http.url);
 
             // 3. Execute HTTP request
             let http_result = engine.execute(&spec_for_http, cancel_token).await;

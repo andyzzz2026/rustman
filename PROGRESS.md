@@ -7,6 +7,11 @@
 - **Future Work Mode**: Ad-hoc feature requests, bug fixes, and enhancements guided by `AGENTS.md` and `DESIGN_SYSTEM.md`.
 
 ## Post-Launch Updates
+- **2026-12-23 — Fix Debug Warnings, Missing Icons, Duplicate Query Params & Proxy Error Details**:
+  - `core-model`: Moved `serde_json` from `[dependencies]` to `[dev-dependencies]` in [Cargo.toml](file:///d:/projects/rustman/crates/core-model/Cargo.toml) (used only in `#[cfg(test)]`), eliminating the `cargo::unused_dependencies` warning.
+  - `core-http`: Added `format_error_chain` in [lib.rs](file:///d:/projects/rustman/crates/core-http/src/lib.rs) so `Transport`, `BodyRead`, `RequestBuild`, and `InvalidProxy` surface nested `source()` causes instead of only `reqwest::Error::to_string()`, and append `(via proxy {proxy})` when a per-request proxy is active.
+  - `app-ui`: Composed `gpui_kit::assets::Assets` with `icon_assets!(ExtraIcons, [Layers, Clock, Zap, Save, Trash])` as `AppAssets` in [main.rs](file:///d:/projects/rustman/crates/app-ui/src/main.rs) to eliminate per-frame missing SVG `ERROR` logs; switched default fonts to `"Segoe UI"` and `"Cascadia Mono"` in [theme.rs](file:///d:/projects/rustman/crates/app-ui/src/theme.rs); added `strip_url_query` in [request_editor.rs](file:///d:/projects/rustman/crates/app-ui/src/request_editor.rs) and flushed/stripped mirrored query params before sending in [shell.rs](file:///d:/projects/rustman/crates/app-ui/src/shell.rs) to fix duplicate `?page=1&page=1`.
+  - Verification: `cargo fmt --check`, `cargo clippy --workspace --all-targets`, and `cargo test --workspace` (55 passed, 0 failed) all pass.
 - **2026-12-23 — Direct cURL Paste & Per-Request Proxy Support**:
   - `core-model`: Added `#[serde(default)] pub proxy: Option<String>` to `RequestSpec` (defaults to `None`).
   - `core-http`: Added `HttpError::InvalidProxy(String)` and per-request `reqwest::Proxy::all(...)` support in `HttpEngine::execute` (requests without a proxy continue reusing the pooled clients).

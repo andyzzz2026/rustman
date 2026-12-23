@@ -87,6 +87,12 @@ pub fn sync_url_with_params(url: &str, params: &[KeyValueRow]) -> String {
     }
 }
 
+/// Removes the query string from `url` while preserving the base and any `#fragment`.
+pub fn strip_url_query(url: &str) -> String {
+    let (base, _, fragment) = split_url_parts(url);
+    format!("{base}{fragment}")
+}
+
 /// Formats key-value rows into a multi-line `key: value` string for Bulk Edit mode.
 /// Disabled rows are prefixed with `# ` so their toggle state survives round-trips.
 pub fn format_kv_bulk(rows: &[KeyValueRow]) -> String {
@@ -249,6 +255,22 @@ mod tests {
         assert_eq!(
             prettify_json(r#"{"a":1,"b":[2,3]}"#).unwrap(),
             "{\n  \"a\": 1,\n  \"b\": [\n    2,\n    3\n  ]\n}"
+        );
+    }
+
+    #[test]
+    fn strip_url_query_removes_query_and_preserves_fragment() {
+        assert_eq!(
+            strip_url_query("https://api.example.com/items?page=1&limit=10#top"),
+            "https://api.example.com/items#top"
+        );
+        assert_eq!(
+            strip_url_query("{{baseUrl}}/v1/users?foo={{bar}}"),
+            "{{baseUrl}}/v1/users"
+        );
+        assert_eq!(
+            strip_url_query("https://api.example.com/health"),
+            "https://api.example.com/health"
         );
     }
 

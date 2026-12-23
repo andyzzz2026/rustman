@@ -15,11 +15,35 @@ mod snippet_drawer;
 mod state;
 mod theme;
 
+use std::borrow::Cow;
+
 use gpui_kit::{
-    App, AppContext, Bounds, TaskExt, TitlebarOptions, WindowBounds, WindowOptions,
+    App, AppContext, AssetSource, Bounds, SharedString, TaskExt, TitlebarOptions, WindowBounds,
+    WindowOptions,
+    assets::{Assets, icon_assets},
     component::theme::{Theme, ThemeMode},
     px, size,
 };
+
+icon_assets!(ExtraIcons, [Layers, Clock, Zap, Save, Trash]);
+
+#[derive(Clone, Copy, Debug, Default)]
+struct AppAssets;
+
+impl AssetSource for AppAssets {
+    fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
+        if let Some(asset) = ExtraIcons.load(path)? {
+            return Ok(Some(asset));
+        }
+        Assets.load(path)
+    }
+
+    fn list(&self, path: &str) -> gpui_kit::Result<Vec<SharedString>> {
+        let mut items = Assets.list(path)?;
+        items.extend(ExtraIcons.list(path)?);
+        Ok(items)
+    }
+}
 use shell::{APP_VERSION, RustmanShell, register_keybindings};
 use theme::ObsidianTheme;
 use tracing_subscriber::EnvFilter;
@@ -62,7 +86,7 @@ fn main() {
     tracing::info!("Starting {APP_TITLE} {APP_VERSION}");
 
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(AppAssets)
         .run(|cx: &mut App| {
             gpui_kit::init(cx);
             apply_obsidian_component_theme(cx);

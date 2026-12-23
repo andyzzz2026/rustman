@@ -43,10 +43,10 @@ pub struct ObsidianTheme {
 }
 
 impl ObsidianTheme {
-    /// Preferred UI sans font family (Windows 11 primary with fallback handled by OS).
-    pub const FONT_UI: &'static str = "Segoe UI Variable";
+    /// Preferred UI sans font family (available on Windows 10/11 without warnings).
+    pub const FONT_UI: &'static str = "Segoe UI";
     /// Preferred monospace font family for URL bar, editors, snippets, and JSON.
-    pub const FONT_MONO: &'static str = "JetBrains Mono";
+    pub const FONT_MONO: &'static str = "Cascadia Mono";
 
     /// Typography scale (in pixels).
     pub const TEXT_TITLE_PX: f32 = 13.0;
