@@ -3,9 +3,7 @@
 //! Converts pasted single-line or multi-line `curl` commands (POSIX `\`,
 //! Windows CMD `^`, or PowerShell `` ` `` continuations) into a [`RequestSpec`].
 
-use core_model::{
-    AuthConfig, HttpMethod, KeyValueRow, MultipartField, RequestBody, RequestSpec,
-};
+use core_model::{AuthConfig, HttpMethod, KeyValueRow, MultipartField, RequestBody, RequestSpec};
 
 /// Result of parsing a `curl` command into a [`RequestSpec`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -162,7 +160,9 @@ pub fn parse_curl(input: &str) -> Result<ParsedCurl, CurlParseError> {
                 if let Some((k, v)) = val.split_once('=') {
                     let key = k.trim();
                     let raw_val = v.trim();
-                    if tok != "--form-string" && let Some(path) = raw_val.strip_prefix('@') {
+                    if tok != "--form-string"
+                        && let Some(path) = raw_val.strip_prefix('@')
+                    {
                         multipart_fields.push(MultipartField::file(key, path));
                     } else {
                         multipart_fields.push(MultipartField::text(key, raw_val));
@@ -206,11 +206,40 @@ pub fn parse_curl(input: &str) -> Result<ParsedCurl, CurlParseError> {
                 }
             }
             // Common flags that take no value and have no RequestSpec mapping
-            "--compressed" | "-s" | "--silent" | "-S" | "--show-error" | "-v" | "--verbose"
-            | "-i" | "--include" | "-k" | "--insecure" | "-g" | "--globoff" | "-f" | "--fail"
-            | "--fail-with-body" | "--http1.0" | "--http1.1" | "--http2" | "--http3" | "-4"
-            | "--ipv4" | "-6" | "--ipv6" | "-q" | "--disable" | "-n" | "--netrc" | "-O"
-            | "--remote-name" | "-J" | "--remote-header-name" | "-#" | "--progress-bar" => {}
+            "--compressed"
+            | "-s"
+            | "--silent"
+            | "-S"
+            | "--show-error"
+            | "-v"
+            | "--verbose"
+            | "-i"
+            | "--include"
+            | "-k"
+            | "--insecure"
+            | "-g"
+            | "--globoff"
+            | "-f"
+            | "--fail"
+            | "--fail-with-body"
+            | "--http1.0"
+            | "--http1.1"
+            | "--http2"
+            | "--http3"
+            | "-4"
+            | "--ipv4"
+            | "-6"
+            | "--ipv6"
+            | "-q"
+            | "--disable"
+            | "-n"
+            | "--netrc"
+            | "-O"
+            | "--remote-name"
+            | "-J"
+            | "--remote-header-name"
+            | "-#"
+            | "--progress-bar" => {}
             // Common flags that consume one value we don't map
             "-o" | "--output" | "--connect-timeout" | "--cacert" | "--capath" | "--cert"
             | "--key" | "--proxy-user" | "-U" | "-c" | "--cookie-jar" | "-D" | "--dump-header"
@@ -741,7 +770,8 @@ mod tests {
         assert_eq!(parsed_cmd.spec.url, "https://example.com/a");
         assert_eq!(parsed_cmd.spec.headers.len(), 1);
 
-        let ps = "curl.exe `\r\n  'https://example.com/b' `\r\n  --max-time 15 `\r\n  --max-redirs 0";
+        let ps =
+            "curl.exe `\r\n  'https://example.com/b' `\r\n  --max-time 15 `\r\n  --max-redirs 0";
         let parsed_ps = parse_curl(ps).expect("powershell");
         assert_eq!(parsed_ps.spec.url, "https://example.com/b");
         assert_eq!(parsed_ps.spec.timeout_ms, 15_000);

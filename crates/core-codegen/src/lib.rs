@@ -228,7 +228,12 @@ fn generate_curl(spec: &RequestSpec) -> String {
         let secs = spec.timeout_ms.div_ceil(1000);
         let _ = write!(first, " --max-time {secs}");
     }
-    if let Some(proxy) = spec.proxy.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(proxy) = spec
+        .proxy
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         let _ = write!(first, " --proxy \"{}\"", escape_double_quoted(proxy));
     }
     lines.push(first);

@@ -96,8 +96,11 @@ impl HttpEngine {
             redirect::Policy::limited(10),
             None,
         )?;
-        let no_redirect_client =
-            build_client(config.pool_max_idle_per_host, redirect::Policy::none(), None)?;
+        let no_redirect_client = build_client(
+            config.pool_max_idle_per_host,
+            redirect::Policy::none(),
+            None,
+        )?;
         Ok(Self {
             client,
             no_redirect_client,
@@ -118,7 +121,11 @@ impl HttpEngine {
     ) -> Result<ResponseData, HttpError> {
         let url = build_target_url(spec)?;
         let method = to_reqwest_method(spec.method);
-        let proxy_url = spec.proxy.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let proxy_url = spec
+            .proxy
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         let proxy_client;
         let client = if let Some(proxy_url) = proxy_url {
             let redirect_policy = if spec.follow_redirects {

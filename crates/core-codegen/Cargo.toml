@@ -6,4 +6,5 @@ license.workspace = true
 
 [dependencies]
 core-model = { path = "../core-model" }
+serde_json.workspace = true
 thiserror.workspace = true
