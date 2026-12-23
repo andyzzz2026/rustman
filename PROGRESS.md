@@ -7,6 +7,13 @@
 - **Future Work Mode**: Ad-hoc feature requests, bug fixes, and enhancements guided by `AGENTS.md` and `DESIGN_SYSTEM.md`.
 
 ## Post-Launch Updates
+- **2026-12-23 — Response Viewer Mouse Selection & Body/Scripts Syntax Highlighting + Full-Height Fix**:
+  - `Cargo.toml`: Enabled `features = ["tree-sitter", "tree-sitter-javascript"]` on `gpui-kit` `1.1.0` so `Editor` widgets get native tree-sitter syntax highlighting for JSON and JavaScript (plus folding, mouse selection, and IME support).
+  - `app-ui`:
+    - [main.rs](file:///d:/projects/rustman/crates/app-ui/src/main.rs): Configured `comp.selection` and `comp.highlight_theme` (deserialized via `serde_json::from_str::<HighlightTheme>`) to align `Editor` colors with Obsidian Glass tokens.
+    - [editor_panel.rs](file:///d:/projects/rustman/crates/app-ui/src/editor_panel.rs): Added `.h(relative(1.0))` and flex-column containers (`min_h_0`) to Body (JSON), Body (Raw), and Scripts editors so they fill 100% of the resizable pane height without clipping; enabled `.folding(true)` for JSON and JS editors.
+    - [shell.rs](file:///d:/projects/rustman/crates/app-ui/src/shell.rs) & [response_panel.rs](file:///d:/projects/rustman/crates/app-ui/src/response_panel.rs): Replaced the static `uniform_list` Response Viewer body with a read-only `Editor` (`readonly(true)`, `h(relative(1.0))`, `line_number(true)`, `folding(true)`, `searchable(true)`) synced via `pending_response_sync`, enabling full mouse text selection and copying on both **JSON** and **Raw** modes while keeping the `> 2 MB` truncation banner and search bar.
+  - Verification: `cargo fmt --check`, `cargo clippy --workspace --all-targets` (0 errors; 4 minor `dead_code` warnings for legacy `ParsedResponseBody` / `ObsidianTheme` helpers), and `cargo test --workspace` (55 passed, 0 failed) all pass.
 - **2026-12-23 — Fix Debug Warnings, Missing Icons, Duplicate Query Params & Proxy Error Details**:
   - `core-model`: Moved `serde_json` from `[dependencies]` to `[dev-dependencies]` in [Cargo.toml](file:///d:/projects/rustman/crates/core-model/Cargo.toml) (used only in `#[cfg(test)]`), eliminating the `cargo::unused_dependencies` warning.
   - `core-http`: Added `format_error_chain` in [lib.rs](file:///d:/projects/rustman/crates/core-http/src/lib.rs) so `Transport`, `BodyRead`, `RequestBuild`, and `InvalidProxy` surface nested `source()` causes instead of only `reqwest::Error::to_string()`, and append `(via proxy {proxy})` when a per-request proxy is active.

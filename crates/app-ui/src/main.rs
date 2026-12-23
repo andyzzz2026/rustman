@@ -16,12 +16,16 @@ mod state;
 mod theme;
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use gpui_kit::{
     App, AppContext, AssetSource, Bounds, SharedString, TaskExt, TitlebarOptions, WindowBounds,
     WindowOptions,
     assets::{Assets, icon_assets},
-    component::theme::{Theme, ThemeMode},
+    component::{
+        highlighter::HighlightTheme,
+        theme::{Theme, ThemeMode},
+    },
     px, size,
 };
 
@@ -79,6 +83,70 @@ fn apply_obsidian_component_theme(cx: &mut App) {
     comp.accent_foreground = t.text_primary;
     comp.primary = t.accent_cyan;
     comp.primary_foreground = t.bg_canvas;
+    comp.selection = ObsidianTheme::tint(t.accent_cyan, 0.24);
+
+    if let Ok(highlight_theme) = serde_json::from_str::<HighlightTheme>(
+        r##"{
+            "name": "Obsidian Glass",
+            "appearance": "dark",
+            "style": {
+                "editor.foreground": "#F1F5F9",
+                "editor.background": "#11141C",
+                "editor.gutter.background": "#11141C",
+                "editor.active_line.background": "#1D223059",
+                "editor.line_number": "#64748B",
+                "editor.active_line_number": "#94A3B8",
+                "editor.invisible": "#64748B66",
+                "syntax": {
+                    "attribute": { "color": "#7DD3FC" },
+                    "boolean": { "color": "#FDBA74" },
+                    "comment": { "color": "#64748B", "font_style": "italic" },
+                    "comment.doc": { "color": "#64748B", "font_style": "italic" },
+                    "constant": { "color": "#FDBA74" },
+                    "constructor": { "color": "#818CF8" },
+                    "embedded": { "color": "#F1F5F9" },
+                    "emphasis": { "font_style": "italic" },
+                    "emphasis.strong": { "font_weight": 700 },
+                    "enum": { "color": "#818CF8" },
+                    "function": { "color": "#22D3EE" },
+                    "hint": { "color": "#818CF8" },
+                    "keyword": { "color": "#818CF8" },
+                    "label": { "color": "#7DD3FC" },
+                    "link_text": { "color": "#22D3EE" },
+                    "link_uri": { "color": "#22D3EE" },
+                    "number": { "color": "#FDBA74" },
+                    "operator": { "color": "#94A3B8" },
+                    "predictive": { "color": "#64748B" },
+                    "preproc": { "color": "#818CF8" },
+                    "primary": { "color": "#F1F5F9" },
+                    "property": { "color": "#7DD3FC" },
+                    "punctuation": { "color": "#94A3B8" },
+                    "punctuation.bracket": { "color": "#94A3B8" },
+                    "punctuation.delimiter": { "color": "#94A3B8" },
+                    "punctuation.list_marker": { "color": "#94A3B8" },
+                    "punctuation.special": { "color": "#94A3B8" },
+                    "string": { "color": "#86EFAC" },
+                    "string.escape": { "color": "#FDBA74" },
+                    "string.regex": { "color": "#FDBA74" },
+                    "string.special": { "color": "#86EFAC" },
+                    "string.special.symbol": { "color": "#86EFAC" },
+                    "tag": { "color": "#7DD3FC" },
+                    "tag.doctype": { "color": "#818CF8" },
+                    "text.code.span": { "color": "#86EFAC" },
+                    "text.literal": { "color": "#86EFAC" },
+                    "title": { "color": "#7DD3FC" },
+                    "type": { "color": "#818CF8" },
+                    "variable": { "color": "#F1F5F9" },
+                    "variable.special": { "color": "#22D3EE" },
+                    "variant": { "color": "#818CF8" }
+                }
+            }
+        }"##,
+    ) {
+        comp.highlight_theme = Arc::new(highlight_theme);
+    } else {
+        tracing::warn!("Failed to deserialize Obsidian Glass highlight theme");
+    }
 }
 
 fn main() {

@@ -1,7 +1,6 @@
 //! Virtualized Response Viewer panel with syntax highlighting, JSON folding,
 //! in-response search (`Ctrl+F`), headers/cookies tables, and phase timing breakdown.
 
-use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,11 +8,15 @@ use std::time::Duration;
 use core_model::{CookieEntry, HeaderEntry, ResponseData, TimingBreakdown};
 use gpui_kit::{
     ClipboardItem, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    ScrollStrategy, StatefulInteractiveElement, Styled, Window, assets::IconName,
-    component::input::Input, div, prelude::FluentBuilder, px, uniform_list,
+    StatefulInteractiveElement, Styled, Window,
+    assets::IconName,
+    component::input::{Editor, Input, Position},
+    div,
+    prelude::FluentBuilder,
+    px, relative,
 };
 
-use crate::response_model::{ParsedResponseBody, ResponseBodyMode, ResponseTab, TokenKind};
+use crate::response_model::{ParsedResponseBody, ResponseBodyMode, ResponseTab};
 use crate::runtime;
 use crate::shell::RustmanShell;
 use crate::state::format_bytes;
@@ -76,28 +79,50 @@ impl RustmanShell {
                     }
                     tab.parsed_body = Some(parsed);
                 }
+                if shell.active_tab_id == tab_id {
+                    shell.pending_response_sync = true;
+                }
                 cx.notify();
             });
         })
         .detach();
     }
 
-    pub(crate) fn toggle_response_fold(&mut self, actual_idx: usize, cx: &mut Context<Self>) {
-        let query = self.response_search_input.read(cx).value().to_string();
+    pub(crate) fn sync_response_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mode = self.response_body_mode;
-        if let Some(tab) = self.active_tab_mut()
-            && let Some(parsed_arc) = tab.parsed_body.as_mut()
-        {
-            let parsed = Arc::make_mut(parsed_arc);
-            parsed.toggle_fold(actual_idx);
-            if !query.trim().is_empty() {
-                tab.response_search_matches = parsed.find_matches(mode, &query);
-                if tab.response_search_index >= tab.response_search_matches.len() {
-                    tab.response_search_index = 0;
-                }
+        let (text, lang) = self
+            .active_tab()
+            .and_then(|tb| tb.parsed_body.as_ref())
+            .map(|parsed| {
+                let lang = if parsed.is_json && mode == ResponseBodyMode::Json {
+                    "json"
+                } else {
+                    "text"
+                };
+                (parsed.copy_text(mode), lang)
+            })
+            .unwrap_or_else(|| (String::new(), "text"));
+
+        let lang_changed = self.response_editor_lang != lang;
+        self.response_editor_lang = lang;
+
+        self.response_editor.update(cx, |state, cx| {
+            if lang_changed {
+                state.set_highlighter(lang, cx);
             }
-            cx.notify();
-        }
+            state.set_value(text, window, cx);
+        });
+    }
+
+    pub(crate) fn scroll_response_editor_to_line(
+        &mut self,
+        line_idx: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.response_editor.update(cx, |state, cx| {
+            state.set_cursor_position(Position::new(line_idx as u32, 0), window, cx);
+        });
     }
 
     pub(crate) fn open_response_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -132,9 +157,8 @@ impl RustmanShell {
         } else {
             None
         };
-        if let Some(vis_idx) = first_match {
-            self.response_scroll_handle
-                .scroll_to_item(vis_idx, ScrollStrategy::Center);
+        if let Some(line_idx) = first_match {
+            self.pending_response_scroll_line = Some(line_idx);
         }
         cx.notify();
     }
@@ -154,8 +178,7 @@ impl RustmanShell {
         } else {
             return;
         };
-        self.response_scroll_handle
-            .scroll_to_item(target, ScrollStrategy::Center);
+        self.pending_response_scroll_line = Some(target);
         cx.notify();
     }
 
@@ -558,6 +581,7 @@ impl RustmanShell {
                                             })
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.response_body_mode = ResponseBodyMode::Json;
+                                                this.pending_response_sync = true;
                                                 this.refresh_response_search(cx);
                                             }))
                                             .child("JSON"),
@@ -581,6 +605,7 @@ impl RustmanShell {
                                             })
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.response_body_mode = ResponseBodyMode::Raw;
+                                                this.pending_response_sync = true;
                                                 this.refresh_response_search(cx);
                                             }))
                                             .child("Raw"),
@@ -812,134 +837,6 @@ impl RustmanShell {
 
         let mode = self.response_body_mode;
         let visible_len = parsed.visible_len(mode);
-        let is_json_mode = parsed.is_json && mode == ResponseBodyMode::Json;
-        let scroll_handle = self.response_scroll_handle.clone();
-
-        let matches = tab.response_search_matches.clone();
-        let active_match_vis = matches.get(tab.response_search_index).copied();
-        let match_set: std::collections::HashSet<usize> = matches.into_iter().collect();
-
-        let list = uniform_list(
-            "response-body-uniform-list",
-            visible_len,
-            cx.processor(move |this, range: Range<usize>, _window, cx| {
-                let mut rows = Vec::with_capacity(range.len());
-                let theme = this.theme;
-                for vis_idx in range {
-                    let Some(line) = parsed.visible_line(mode, vis_idx) else {
-                        continue;
-                    };
-                    let actual_json_idx = if is_json_mode {
-                        parsed.actual_json_index(vis_idx)
-                    } else {
-                        None
-                    };
-                    let can_fold = line.fold_end.is_some() && actual_json_idx.is_some();
-                    let is_folded = actual_json_idx.is_some_and(|idx| parsed.is_folded(idx));
-                    let is_active_match = active_match_vis == Some(vis_idx);
-                    let is_match = match_set.contains(&vis_idx);
-
-                    let row_bg = if is_active_match {
-                        ObsidianTheme::tint(theme.status_warning, 0.22)
-                    } else if is_match {
-                        ObsidianTheme::tint(theme.accent_cyan, 0.12)
-                    } else {
-                        gpui_kit::transparent_black()
-                    };
-
-                    let line_no_str = format!("{:>4}", line.line_no);
-                    let fold_summary = line.fold_summary.clone();
-                    let spans = line.spans.clone();
-
-                    rows.push(
-                        div()
-                            .id(("resp-line", vis_idx))
-                            .h(px(20.0))
-                            .w_full()
-                            .px_2()
-                            .flex()
-                            .items_center()
-                            .bg(row_bg)
-                            .hover(|s| s.bg(ObsidianTheme::tint(theme.bg_hover, 0.5)))
-                            .font_family(ObsidianTheme::FONT_MONO)
-                            .text_size(px(ObsidianTheme::TEXT_CODE_PX))
-                            // Line number gutter
-                            .child(
-                                div()
-                                    .w(px(40.0))
-                                    .flex_shrink_0()
-                                    .pr_2()
-                                    .text_color(theme.text_muted)
-                                    .child(line_no_str),
-                            )
-                            // Fold chevron gutter
-                            .child(
-                                div()
-                                    .id(("resp-fold", vis_idx))
-                                    .w(px(18.0))
-                                    .flex_shrink_0()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .when(can_fold, |this| {
-                                        let target_idx = actual_json_idx.unwrap_or(0);
-                                        this.cursor_pointer()
-                                            .text_color(theme.text_muted)
-                                            .hover(|s| s.text_color(theme.accent_cyan))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.toggle_response_fold(target_idx, cx);
-                                            }))
-                                            .child(if is_folded {
-                                                IconName::ChevronRight
-                                            } else {
-                                                IconName::ChevronDown
-                                            })
-                                    }),
-                            )
-                            // Syntax-highlighted spans
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .whitespace_nowrap()
-                                    .children(spans.into_iter().map(|span| {
-                                        let color = match span.kind {
-                                            TokenKind::Key => theme.syntax_key,
-                                            TokenKind::String => theme.syntax_string,
-                                            TokenKind::Number | TokenKind::Bool => {
-                                                theme.syntax_number
-                                            }
-                                            TokenKind::Null | TokenKind::Punctuation => {
-                                                theme.syntax_punctuation
-                                            }
-                                            TokenKind::Plain => theme.text_primary,
-                                        };
-                                        div().text_color(color).child(span.text)
-                                    }))
-                                    .when(is_folded, |this| {
-                                        if let Some(summary) = fold_summary {
-                                            this.child(
-                                                div()
-                                                    .ml_1()
-                                                    .px_1p5()
-                                                    .rounded(px(3.0))
-                                                    .bg(theme.bg_elevated)
-                                                    .text_size(px(11.0))
-                                                    .text_color(theme.text_muted)
-                                                    .child(summary),
-                                            )
-                                        } else {
-                                            this
-                                        }
-                                    }),
-                            ),
-                    );
-                }
-                rows
-            }),
-        )
-        .track_scroll(&scroll_handle)
-        .size_full();
 
         div()
             .flex_1()
@@ -994,8 +891,18 @@ impl RustmanShell {
                 div()
                     .flex_1()
                     .min_h_0()
-                    .py_1()
-                    .child(list)
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .font_family(ObsidianTheme::FONT_MONO)
+                    .text_size(px(ObsidianTheme::TEXT_CODE_PX))
+                    .child(
+                        Editor::new(&self.response_editor)
+                            .h(relative(1.0))
+                            .readonly(true)
+                            .appearance(false)
+                            .bordered(false),
+                    )
                     .into_any_element()
             })
             .into_any_element()

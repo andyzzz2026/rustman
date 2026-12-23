@@ -18,12 +18,12 @@ use core_storage::{
 use gpui_kit::{
     Anchor, AnyElement, App, AppContext, Context, Entity, FontWeight, InteractiveElement,
     IntoElement, KeyBinding, ParentElement, PathPromptOptions, Render, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, UniformListScrollHandle, Window, actions,
+    StatefulInteractiveElement, Styled, Subscription, Window, actions,
     assets::IconName,
     component::{
         button::{Button, ButtonVariants},
         h_resizable,
-        input::{Input, InputEvent, InputState},
+        input::{EditorState, Input, InputEvent, InputState},
         menu::{ContextMenuExt, DropdownMenu, PopupMenuItem},
         resizable_panel, v_resizable,
     },
@@ -108,7 +108,10 @@ pub struct RustmanShell {
     pub(crate) response_body_mode: ResponseBodyMode,
     pub(crate) response_search_open: bool,
     pub(crate) response_search_input: Entity<InputState>,
-    pub(crate) response_scroll_handle: UniformListScrollHandle,
+    pub(crate) response_editor: Entity<EditorState>,
+    pub(crate) response_editor_lang: &'static str,
+    pub(crate) pending_response_sync: bool,
+    pub(crate) pending_response_scroll_line: Option<usize>,
     pub(crate) response_copied: bool,
     pub(crate) snippet_language: SnippetLanguage,
     pub(crate) snippet_copied: bool,
@@ -244,6 +247,13 @@ impl RustmanShell {
         });
 
         let editor = RequestEditorInputs::new(window, cx);
+        let response_editor = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .language("json")
+                .line_number(true)
+                .folding(true)
+                .searchable(true)
+        });
 
         let mut shell = Self {
             theme,
@@ -268,7 +278,10 @@ impl RustmanShell {
             response_body_mode: ResponseBodyMode::Json,
             response_search_open: false,
             response_search_input,
-            response_scroll_handle: UniformListScrollHandle::default(),
+            response_editor,
+            response_editor_lang: "json",
+            pending_response_sync: false,
+            pending_response_scroll_line: None,
             response_copied: false,
             snippet_language: SnippetLanguage::Curl,
             snippet_copied: false,
@@ -417,6 +430,7 @@ impl RustmanShell {
         self.active_tab_id = tab_id;
         self.sweep_suspended_tabs();
         self.sync_active_tab_views(window, cx);
+        self.pending_response_sync = true;
         if let Some(resp) = reparse_target {
             self.spawn_response_parse(tab_id, &resp, cx);
         }
@@ -2386,6 +2400,13 @@ impl Render for RustmanShell {
         if self.pending_env_sync {
             self.pending_env_sync = false;
             self.sync_env_manager_inputs(window, cx);
+        }
+        if self.pending_response_sync {
+            self.pending_response_sync = false;
+            self.sync_response_editor(window, cx);
+        }
+        if let Some(line_idx) = self.pending_response_scroll_line.take() {
+            self.scroll_response_editor_to_line(line_idx, window, cx);
         }
 
         let t = self.theme;

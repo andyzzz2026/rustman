@@ -18,7 +18,7 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder,
-    px,
+    px, relative,
 };
 use uuid::Uuid;
 
@@ -140,6 +140,7 @@ impl RequestEditorInputs {
             EditorState::new(window, cx)
                 .language("json")
                 .line_number(true)
+                .folding(true)
                 .placeholder("{\n  \"key\": \"value\"\n}")
         });
         let body_raw_editor = cx.new(|cx| {
@@ -154,12 +155,14 @@ impl RequestEditorInputs {
             EditorState::new(window, cx)
                 .language("javascript")
                 .line_number(true)
+                .folding(true)
                 .placeholder("// Pre-request script (executed in Phase 07)")
         });
         let post_script_editor = cx.new(|cx| {
             EditorState::new(window, cx)
                 .language("javascript")
                 .line_number(true)
+                .folding(true)
                 .placeholder("// Post-response script (executed in Phase 07)\nrustman.test(\"Status is 200\", () => {\n  rustman.response.to.have.status(200);\n});")
         });
 
@@ -1958,10 +1961,14 @@ impl RustmanShell {
                             .into_any_element(),
                         BodyMode::Json => div()
                             .size_full()
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
                             .font_family(ObsidianTheme::FONT_MONO)
                             .text_size(px(ObsidianTheme::TEXT_CODE_PX))
                             .child(
                                 Editor::new(&self.editor.body_json_editor)
+                                    .h(relative(1.0))
                                     .appearance(false)
                                     .bordered(false),
                             )
@@ -2003,10 +2010,13 @@ impl RustmanShell {
                                 div()
                                     .flex_1()
                                     .min_h_0()
+                                    .flex()
+                                    .flex_col()
                                     .font_family(ObsidianTheme::FONT_MONO)
                                     .text_size(px(ObsidianTheme::TEXT_CODE_PX))
                                     .child(
                                         Editor::new(&self.editor.body_raw_editor)
+                                            .h(relative(1.0))
                                             .appearance(false)
                                             .bordered(false),
                                     ),
@@ -2301,6 +2311,8 @@ impl RustmanShell {
                 div()
                     .flex_1()
                     .min_h_0()
+                    .flex()
+                    .flex_col()
                     .font_family(ObsidianTheme::FONT_MONO)
                     .text_size(px(ObsidianTheme::TEXT_CODE_PX))
                     .child(
@@ -2308,6 +2320,7 @@ impl RustmanShell {
                             ScriptKind::PreRequest => &self.editor.pre_script_editor,
                             ScriptKind::PostResponse => &self.editor.post_script_editor,
                         })
+                        .h(relative(1.0))
                         .appearance(false)
                         .bordered(false),
                     ),
