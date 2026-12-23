@@ -119,7 +119,7 @@ impl RustmanShell {
     pub(crate) fn editing_env_id(&self) -> Option<Uuid> {
         match self.active_view {
             ActiveWorkspaceView::Environment(id) => Some(id),
-            ActiveWorkspaceView::Request(_) => None,
+            ActiveWorkspaceView::Request(_) | ActiveWorkspaceView::Runner(_) => None,
         }
     }
 

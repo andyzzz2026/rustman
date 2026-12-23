@@ -39,10 +39,11 @@ use crate::editor_panel::RequestEditorInputs;
 use crate::env_manager::EnvManagerState;
 use crate::request_editor::{parse_url_query_params, strip_url_query};
 use crate::response_model::{ResponseBodyMode, ResponseTab};
+use crate::runner_panel::RunnerInputs;
 use crate::runtime;
 use crate::session::{SavedTab, SessionState};
 use crate::state::{
-    ActiveWorkspaceView, PromptAction, RequestEditorTab, RequestTab, SidebarMode,
+    ActiveWorkspaceView, PromptAction, RequestEditorTab, RequestTab, RunnerTab, SidebarMode,
     TAB_SUSPEND_AFTER, TabSource, default_workspace_dir, find_folder_mut,
     find_request_in_collection, find_request_mut, load_workspace, remove_folder, remove_request,
     truncate_chars,
@@ -100,10 +101,11 @@ pub struct RustmanShell {
     pub(crate) active_request_tab: RequestEditorTab,
     pub(crate) status_notice: Option<String>,
 
-    // Open request & environment tabs
+    // Open request, environment, & runner tabs
     pub(crate) tabs: Vec<RequestTab>,
     pub(crate) active_tab_id: Uuid,
     pub(crate) open_env_tabs: Vec<Uuid>,
+    pub(crate) runner_tabs: Vec<RunnerTab>,
     pub(crate) active_view: ActiveWorkspaceView,
 
     // Response Viewer & Snippet Drawer state
@@ -125,6 +127,8 @@ pub struct RustmanShell {
     pub(crate) palette_input: Entity<InputState>,
     pub(crate) env_manager: EnvManagerState,
     pub(crate) pending_env_sync: bool,
+    pub(crate) runner_inputs: RunnerInputs,
+    pub(crate) syncing_runner_inputs: bool,
     pub(crate) table_layouts: TableLayouts,
 
     // Inputs
@@ -285,6 +289,7 @@ impl RustmanShell {
 
         let editor = RequestEditorInputs::new(window, cx);
         let env_manager = EnvManagerState::new(window, cx);
+        let (runner_inputs, runner_subs) = RunnerInputs::new(window, cx);
         let response_editor = cx.new(|cx| {
             EditorState::new(window, cx)
                 .language("json")
@@ -312,6 +317,7 @@ impl RustmanShell {
             tabs,
             active_tab_id,
             open_env_tabs,
+            runner_tabs: Vec::new(),
             active_view: ActiveWorkspaceView::Request(active_tab_id),
             active_response_tab: ResponseTab::Body,
             response_body_mode: ResponseBodyMode::Json,
@@ -329,6 +335,8 @@ impl RustmanShell {
             palette_input,
             env_manager,
             pending_env_sync: false,
+            runner_inputs,
+            syncing_runner_inputs: false,
             table_layouts: TableLayouts::default(),
             url_input,
             prompt_action: None,
@@ -338,13 +346,17 @@ impl RustmanShell {
             pending_params_sync: None,
             editor,
             focus_handle,
-            _subscriptions: vec![
-                url_sub,
-                prompt_sub,
-                response_search_sub,
-                palette_sub,
-                ctrl_k_sub,
-            ],
+            _subscriptions: {
+                let mut subs = vec![
+                    url_sub,
+                    prompt_sub,
+                    response_search_sub,
+                    palette_sub,
+                    ctrl_k_sub,
+                ];
+                subs.extend(runner_subs);
+                subs
+            },
         };
         shell.sync_editor_inputs(window, cx);
         shell.sync_env_manager_inputs(window, cx);
@@ -1491,6 +1503,150 @@ impl RustmanShell {
                                 ),
                         )
                     }))
+                    .children(self.runner_tabs.iter().map(|rtab| {
+                        let runner_id = rtab.id;
+                        let is_viewing = self.active_view == ActiveWorkspaceView::Runner(runner_id);
+                        let is_running = rtab.in_flight;
+                        let title = truncate_chars(&rtab.title, 20);
+
+                        div()
+                            .id(SharedString::from(format!("runner-tab-{runner_id}")))
+                            .flex_shrink_0()
+                            .h(px(28.0))
+                            .px_2p5()
+                            .rounded(px(7.0))
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .cursor_pointer()
+                            .bg(if is_viewing {
+                                t.bg_elevated
+                            } else {
+                                gpui_kit::transparent_black()
+                            })
+                            .border_1()
+                            .border_color(if is_viewing {
+                                t.border_focus
+                            } else {
+                                t.border_hairline
+                            })
+                            .hover(|s| s.bg(t.bg_hover))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.select_runner_tab(runner_id, window, cx);
+                            }))
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(if is_running {
+                                        t.status_warning
+                                    } else {
+                                        t.accent_indigo
+                                    })
+                                    .child("RUN"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.0))
+                                    .text_color(if is_viewing {
+                                        t.text_primary
+                                    } else {
+                                        t.text_secondary
+                                    })
+                                    .child(title),
+                            )
+                            .when(is_running, |this| {
+                                this.child(div().size(px(6.0)).rounded_full().bg(t.status_warning))
+                            })
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("runner-tab-close-{runner_id}")))
+                                    .size(px(16.0))
+                                    .rounded(px(4.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_color(t.text_muted)
+                                    .hover(|s| s.bg(t.bg_hover).text_color(t.text_primary))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.close_runner_tab(runner_id, window, cx);
+                                    }))
+                                    .child(IconName::Close),
+                            )
+                    }))
+                    .children(self.runner_tabs.iter().map(|rtab| {
+                        let runner_id = rtab.id;
+                        let is_viewing = self.active_view == ActiveWorkspaceView::Runner(runner_id);
+                        let is_running = rtab.in_flight;
+                        let title = truncate_chars(&rtab.title, 20);
+
+                        div()
+                            .id(SharedString::from(format!("runner-tab-{runner_id}")))
+                            .flex_shrink_0()
+                            .h(px(28.0))
+                            .px_2p5()
+                            .rounded(px(7.0))
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .cursor_pointer()
+                            .bg(if is_viewing {
+                                t.bg_elevated
+                            } else {
+                                gpui_kit::transparent_black()
+                            })
+                            .border_1()
+                            .border_color(if is_viewing {
+                                t.border_focus
+                            } else {
+                                t.border_hairline
+                            })
+                            .hover(|s| s.bg(t.bg_hover))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.select_runner_tab(runner_id, window, cx);
+                            }))
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(if is_running {
+                                        t.status_warning
+                                    } else {
+                                        t.accent_indigo
+                                    })
+                                    .child("RUN"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.0))
+                                    .text_color(if is_viewing {
+                                        t.text_primary
+                                    } else {
+                                        t.text_secondary
+                                    })
+                                    .child(title),
+                            )
+                            .when(is_running, |this| {
+                                this.child(div().size(px(6.0)).rounded_full().bg(t.status_warning))
+                            })
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("runner-tab-close-{runner_id}")))
+                                    .size(px(16.0))
+                                    .rounded(px(4.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_color(t.text_muted)
+                                    .hover(|s| s.bg(t.bg_hover).text_color(t.text_primary))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.close_runner_tab(runner_id, window, cx);
+                                    }))
+                                    .child(IconName::Close),
+                            )
+                    }))
                     .child(
                         div()
                             .id("new-tab-btn")
@@ -1881,6 +2037,7 @@ impl RustmanShell {
                                 cx.notify();
                             }))
                             .context_menu(move |menu, _, _| {
+                                let e_run = entity_ctx.clone();
                                 let e1 = entity_ctx.clone();
                                 let e2 = entity_ctx.clone();
                                 let e3 = entity_ctx.clone();
@@ -1888,6 +2045,16 @@ impl RustmanShell {
                                 let e5 = entity_ctx.clone();
                                 let rename_initial = col_name.clone();
                                 menu.item(
+                                    PopupMenuItem::new("Run Collection")
+                                        .icon(IconName::Play)
+                                        .on_click(move |_, window, cx| {
+                                            e_run.update(cx, |this, cx| {
+                                                this.open_collection_runner(col_id, window, cx);
+                                            });
+                                        }),
+                                )
+                                .separator()
+                                .item(
                                     PopupMenuItem::new("New Request")
                                         .icon(IconName::Plus)
                                         .on_click(move |_, window, cx| {
@@ -2063,6 +2230,23 @@ impl RustmanShell {
                                                     cx,
                                                 );
                                             });
+                                        }),
+                                )
+                                .item(
+                                    PopupMenuItem::new("Run Folder")
+                                        .icon(IconName::Play)
+                                        .on_click({
+                                            let e_run = entity_ctx.clone();
+                                            move |_, window, cx| {
+                                                e_run.update(cx, |this, cx| {
+                                                    this.open_folder_runner(
+                                                        collection_id,
+                                                        folder_id,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                });
+                                            }
                                         }),
                                 )
                                 .item(PopupMenuItem::new("Rename").on_click(
@@ -2870,6 +3054,9 @@ impl Render for RustmanShell {
             ActiveWorkspaceView::Environment(env_id) => {
                 self.render_center_env_editor(env_id, cx).into_any_element()
             }
+            ActiveWorkspaceView::Runner(runner_id) => {
+                self.render_runner_view(runner_id, cx).into_any_element()
+            }
             ActiveWorkspaceView::Request(_) => {
                 let center_split = v_resizable("center-req-res-split")
                     .child(
@@ -2949,6 +3136,9 @@ impl Render for RustmanShell {
                     ActiveWorkspaceView::Request(id) => this.close_tab(id, window, cx),
                     ActiveWorkspaceView::Environment(env_id) => {
                         this.close_environment_tab(env_id, window, cx)
+                    }
+                    ActiveWorkspaceView::Runner(runner_id) => {
+                        this.close_runner_tab(runner_id, window, cx)
                     }
                 }),
             )

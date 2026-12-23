@@ -75,6 +75,15 @@ pub enum HttpError {
     Io(#[from] std::io::Error),
 }
 
+/// Per-call execution options for [`HttpEngine::execute_with_options`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ExecuteOptions {
+    /// When `true`, drains the response body stream to measure exact transfer time
+    /// and byte count without retaining bytes in memory or spilling to a temp file.
+    /// Ideal for high-concurrency Performance / Load testing when scripts are disabled.
+    pub discard_body: bool,
+}
+
 /// Shared pooled HTTP executor backed by `reqwest` + `rustls-tls`.
 #[derive(Clone)]
 pub struct HttpEngine {
@@ -117,6 +126,17 @@ impl HttpEngine {
     pub async fn execute(
         &self,
         spec: &RequestSpec,
+        cancel: CancellationToken,
+    ) -> Result<ResponseData, HttpError> {
+        self.execute_with_options(spec, ExecuteOptions::default(), cancel)
+            .await
+    }
+
+    /// Executes `spec` with custom [`ExecuteOptions`], live cancellation, and phase timing.
+    pub async fn execute_with_options(
+        &self,
+        spec: &RequestSpec,
+        options: ExecuteOptions,
         cancel: CancellationToken,
     ) -> Result<ResponseData, HttpError> {
         let url = build_target_url(spec)?;
@@ -191,15 +211,21 @@ impl HttpEngine {
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned);
 
-        let (body_bytes, size_bytes, is_truncated_preview, temp_file_path) = read_body_with_spill(
-            &mut response,
-            self.config.max_in_memory_bytes,
-            self.config.temp_dir.as_deref(),
-            deadline,
-            timeout_ms,
-            &cancel,
-        )
-        .await?;
+        let (body_bytes, size_bytes, is_truncated_preview, temp_file_path) = if options.discard_body
+        {
+            let size = drain_body(&mut response, deadline, timeout_ms, &cancel).await?;
+            (bytes::Bytes::new(), size, false, None)
+        } else {
+            read_body_with_spill(
+                &mut response,
+                self.config.max_in_memory_bytes,
+                self.config.temp_dir.as_deref(),
+                deadline,
+                timeout_ms,
+                &cancel,
+            )
+            .await?
+        };
 
         let finished = Instant::now();
         let transfer_ms = finished.duration_since(headers_received).as_millis() as u64;
@@ -451,6 +477,28 @@ async fn apply_body(
             Ok(builder.multipart(form))
         }
     }
+}
+
+async fn drain_body(
+    response: &mut reqwest::Response,
+    deadline: Instant,
+    timeout_ms: u64,
+    cancel: &CancellationToken,
+) -> Result<u64, HttpError> {
+    let mut size_bytes: u64 = 0;
+    loop {
+        let chunk_opt = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Err(HttpError::Cancelled),
+            () = tokio::time::sleep_until(deadline) => return Err(HttpError::Timeout { timeout_ms }),
+            res = response.chunk() => res.map_err(|err| HttpError::BodyRead(format_error_chain(&err)))?,
+        };
+        let Some(chunk) = chunk_opt else {
+            break;
+        };
+        size_bytes = size_bytes.saturating_add(chunk.len() as u64);
+    }
+    Ok(size_bytes)
 }
 
 async fn read_body_with_spill(

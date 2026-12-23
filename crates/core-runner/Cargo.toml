@@ -1,0 +1,18 @@
+[package]
+name = "core-runner"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+core-model = { path = "../core-model" }
+core-http = { path = "../core-http" }
+core-storage = { path = "../core-storage" }
+core-script = { path = "../core-script" }
+tokio.workspace = true
+tokio-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+chrono.workspace = true

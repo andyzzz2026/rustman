@@ -27,6 +27,7 @@ pub enum PaletteCommand {
     ImportPostman,
     ToggleCodeSnippet,
     OpenEnvManager,
+    OpenCollectionRunner,
     OpenSettings,
 }
 
@@ -123,7 +124,7 @@ impl RustmanShell {
         }
 
         // Built-in actions
-        let actions: [(&str, &str, IconName, Option<&'static str>, PaletteCommand); 6] = [
+        let actions: [(&str, &str, IconName, Option<&'static str>, PaletteCommand); 7] = [
             (
                 "New Request",
                 "Tab · Open a blank request tab",
@@ -158,6 +159,13 @@ impl RustmanShell {
                 IconName::Layers,
                 None,
                 PaletteCommand::OpenEnvManager,
+            ),
+            (
+                "Open Collection Runner",
+                "Runner · Functional & Performance (Load) test a collection",
+                IconName::Play,
+                None,
+                PaletteCommand::OpenCollectionRunner,
             ),
             (
                 "Open Settings",
@@ -270,6 +278,13 @@ impl RustmanShell {
                     self.open_environment_tab(env_id, window, cx);
                 } else {
                     self.open_prompt(PromptAction::NewEnvironment, "", window, cx);
+                }
+            }
+            PaletteCommand::OpenCollectionRunner => {
+                if let Some(col_id) = self.collections.first().map(|c| c.id) {
+                    self.open_collection_runner(col_id, window, cx);
+                } else {
+                    self.status_notice = Some("Create a collection first to use the Runner".into());
                 }
             }
             PaletteCommand::OpenSettings => {

@@ -9,8 +9,11 @@ static RUNTIME: OnceLock<Result<Runtime, String>> = OnceLock::new();
 /// Returns a handle to the shared multi-thread Tokio runtime.
 pub fn handle() -> Result<tokio::runtime::Handle, String> {
     let result = RUNTIME.get_or_init(|| {
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get().clamp(2, 8))
+            .unwrap_or(4);
         Builder::new_multi_thread()
-            .worker_threads(2)
+            .worker_threads(workers)
             .thread_name("rustman-io")
             .enable_all()
             .build()

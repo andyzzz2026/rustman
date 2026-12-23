@@ -8,6 +8,10 @@ use core_model::{
     Collection, CollectionFolder, CollectionItem, Environment, HttpMethod, KeyValueRow,
     RequestSpec, ResponseData,
 };
+use core_runner::{
+    FunctionalConfig, IterationData, PerformanceConfig, RequestRole, RunnerConfig,
+    RunnerProgressSnapshot, RunnerRequestItem, ThresholdMetric, ThresholdOp,
+};
 use core_script::ScriptRunResult;
 use core_storage::{HistoryEntry, WorkspaceStore};
 use tokio_util::sync::CancellationToken;
@@ -25,6 +29,112 @@ pub enum ActiveWorkspaceView {
     Request(Uuid),
     /// An environment editor tab (`Environment::id`).
     Environment(Uuid),
+    /// A Collection Runner / Load Test tab (`RunnerTab::id`).
+    Runner(Uuid),
+}
+
+/// Active sub-view inside a Runner tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunnerViewMode {
+    Configure,
+    Results,
+}
+
+/// Active sub-tab inside Performance results.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PerfResultTab {
+    Summary,
+    Errors,
+}
+
+/// Filter for Functional runner item results.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FunctionalResultFilter {
+    All,
+    Passed,
+    Failed,
+}
+
+/// State owned by an open Collection Runner tab (`[RUN]`).
+#[derive(Debug)]
+pub struct RunnerTab {
+    pub id: Uuid,
+    pub collection_id: Uuid,
+    pub title: String,
+    pub original_requests: Vec<RunnerRequestItem>,
+    pub requests: Vec<RunnerRequestItem>,
+    pub is_performance: bool,
+    pub functional_cfg: FunctionalConfig,
+    pub performance_cfg: PerformanceConfig,
+    /// Optional CSV/JSON dataset for data-driven runs.
+    pub iteration_data: Option<IterationData>,
+    /// Whether the Performance SLA thresholds (`Pass test if`) section is expanded.
+    pub thresholds_expanded: bool,
+    pub draft_threshold_metric: ThresholdMetric,
+    pub draft_threshold_op: ThresholdOp,
+    pub draft_threshold_value: f64,
+    /// Duration unit in Performance UI: `false` = seconds, `true` = minutes.
+    pub duration_in_minutes: bool,
+    pub view_mode: RunnerViewMode,
+    pub perf_result_tab: PerfResultTab,
+    pub functional_filter: FunctionalResultFilter,
+    pub in_flight: bool,
+    pub cancel_token: Option<CancellationToken>,
+    pub snapshot: Option<RunnerProgressSnapshot>,
+    pub error: Option<String>,
+}
+
+impl RunnerTab {
+    pub fn new(collection_id: Uuid, title: String, requests: Vec<RunnerRequestItem>) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            collection_id,
+            title,
+            original_requests: requests.clone(),
+            requests,
+            is_performance: false,
+            functional_cfg: FunctionalConfig::default(),
+            performance_cfg: PerformanceConfig::default(),
+            iteration_data: None,
+            thresholds_expanded: false,
+            draft_threshold_metric: ThresholdMetric::P95ResponseTimeMs,
+            draft_threshold_op: ThresholdOp::LessThan,
+            draft_threshold_value: 500.0,
+            duration_in_minutes: false,
+            view_mode: RunnerViewMode::Configure,
+            perf_result_tab: PerfResultTab::Summary,
+            functional_filter: FunctionalResultFilter::All,
+            in_flight: false,
+            cancel_token: None,
+            snapshot: None,
+            error: None,
+        }
+    }
+
+    pub fn enabled_count(&self) -> usize {
+        self.requests.iter().filter(|r| r.enabled).count()
+    }
+
+    pub fn enabled_main_count(&self) -> usize {
+        self.requests
+            .iter()
+            .filter(|r| r.enabled && r.role == RequestRole::Main)
+            .count()
+    }
+
+    pub fn build_config(&self) -> RunnerConfig {
+        RunnerConfig {
+            collection_id: self.collection_id,
+            collection_name: self.title.clone(),
+            requests: self.requests.clone(),
+            mode: if self.is_performance {
+                core_runner::RunMode::Performance(self.performance_cfg.clone())
+            } else {
+                core_runner::RunMode::Functional(self.functional_cfg.clone())
+            },
+            iteration_data: self.iteration_data.clone(),
+        }
+    }
 }
 
 /// Active panel mode inside the left sidebar.

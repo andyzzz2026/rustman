@@ -6,6 +6,7 @@ members = [
     "crates/core-storage",
     "crates/core-codegen",
     "crates/core-script",
+    "crates/core-runner",
     "crates/app-ui",
 ]
 

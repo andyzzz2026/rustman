@@ -23,6 +23,7 @@ pub enum TableId {
     Environments,
     ResponseHeaders,
     ResponseCookies,
+    RunnerBreakdown,
 }
 
 impl TableId {
@@ -35,6 +36,7 @@ impl TableId {
             Self::Environments => "environments",
             Self::ResponseHeaders => "response-headers",
             Self::ResponseCookies => "response-cookies",
+            Self::RunnerBreakdown => "runner-breakdown",
         }
     }
 }
@@ -170,6 +172,7 @@ pub struct TableLayouts {
     environments: TableState,
     response_headers: TableState,
     response_cookies: TableState,
+    runner_breakdown: TableState,
     active_resize: Option<ResizeOrigin>,
 }
 
@@ -215,6 +218,16 @@ impl Default for TableLayouts {
                 TableColumn::resizable("scope", "Domain / Path", 160.0, 90.0, 420.0),
                 TableColumn::flex("flags", "Flags", 110.0),
             ]),
+            runner_breakdown: TableState::new(vec![
+                TableColumn::resizable("request", "Request", 220.0, 110.0, 560.0),
+                TableColumn::resizable("count", "Requests", 82.0, 64.0, 140.0),
+                TableColumn::resizable("rps", "Req/s", 78.0, 60.0, 140.0),
+                TableColumn::resizable("avg", "Avg", 72.0, 56.0, 130.0),
+                TableColumn::resizable("p90", "p90", 72.0, 56.0, 130.0),
+                TableColumn::resizable("p95", "p95", 72.0, 56.0, 130.0),
+                TableColumn::resizable("p99", "p99", 72.0, 56.0, 130.0),
+                TableColumn::flex("errors", "Errors", 86.0),
+            ]),
             active_resize: None,
         }
     }
@@ -230,6 +243,7 @@ impl TableLayouts {
             TableId::Environments => &self.environments,
             TableId::ResponseHeaders => &self.response_headers,
             TableId::ResponseCookies => &self.response_cookies,
+            TableId::RunnerBreakdown => &self.runner_breakdown,
         }
     }
 
@@ -242,6 +256,7 @@ impl TableLayouts {
             TableId::Environments => &mut self.environments,
             TableId::ResponseHeaders => &mut self.response_headers,
             TableId::ResponseCookies => &mut self.response_cookies,
+            TableId::RunnerBreakdown => &mut self.runner_breakdown,
         }
     }
 

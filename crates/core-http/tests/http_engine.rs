@@ -369,3 +369,44 @@ async fn follow_redirects_flag_is_respected() {
     assert_eq!(resp.status, 200);
     assert_eq!(&resp.body_bytes[..], b"arrived");
 }
+
+#[tokio::test]
+async fn discard_body_measures_size_without_buffering_or_spilling() {
+    let payload = vec![b'x'; 64 * 1024];
+    let payload_len = payload.len();
+    let addr = spawn_mock_server(move |_req, mut stream| {
+        let body = payload.clone();
+        async move {
+            write_response(
+                &mut stream,
+                "200 OK",
+                &[("Content-Type", "text/plain")],
+                &body,
+            )
+            .await;
+        }
+    })
+    .await;
+
+    let engine = HttpEngine::with_config(core_http::HttpEngineConfig {
+        max_in_memory_bytes: 1024,
+        ..Default::default()
+    })
+    .expect("engine");
+
+    let spec = RequestSpec::new(HttpMethod::Get, format!("http://{addr}/drain"));
+    let resp = engine
+        .execute_with_options(
+            &spec,
+            core_http::ExecuteOptions { discard_body: true },
+            CancellationToken::new(),
+        )
+        .await
+        .expect("discard body response");
+
+    assert_eq!(resp.status, 200);
+    assert_eq!(resp.size_bytes, payload_len as u64);
+    assert!(resp.body_bytes.is_empty());
+    assert!(!resp.is_truncated_preview);
+    assert!(resp.temp_file_path.is_none());
+}

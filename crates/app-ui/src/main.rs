@@ -9,6 +9,7 @@ mod env_manager;
 mod request_editor;
 mod response_model;
 mod response_panel;
+mod runner_panel;
 mod runtime;
 mod session;
 mod shell;
@@ -32,7 +33,9 @@ use gpui_kit::{
 
 icon_assets!(
     ExtraIcons,
-    [Layers, Clock, Zap, Save, Trash, FolderPlus, Upload, Code]
+    [
+        Layers, Clock, Zap, Save, Trash, FolderPlus, Upload, Code, Play
+    ]
 );
 
 #[derive(Clone, Copy, Debug, Default)]
