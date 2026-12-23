@@ -7,6 +7,14 @@
 - **Future Work Mode**: Ad-hoc feature requests, bug fixes, and enhancements guided by `AGENTS.md` and `DESIGN_SYSTEM.md`.
 
 ## Post-Launch Updates
+- **2026-12-23 — Fix Missing `Upload` and `Code` SVG Icon Assets**:
+  - `app-ui`: Added `Upload` and `Code` to `icon_assets!(ExtraIcons, ...)` in [main.rs](file:///d:/projects/rustman/crates/app-ui/src/main.rs) to eliminate `ERROR : could not find asset at path "icons/upload.svg"` and `ERROR : could not find asset at path "icons/code.svg"`.
+  - Verification: `cargo fmt --check`, `cargo clippy --workspace --all-targets` (0 errors; 4 pre-existing `dead_code` warnings), and `cargo test --workspace` (56 passed, 0 failed) all pass.
+- **2026-12-23 — Remove Auto-Seeded Dummy Data & Fix Global `Ctrl+K` Shortcut**:
+  - `app-ui`:
+    - [state.rs](file:///d:/projects/rustman/crates/app-ui/src/state.rs): Replaced `load_or_seed_workspace` with `load_workspace` (removed `build_starter_collection` and `build_starter_env` so fresh workspaces no longer auto-seed `Getting Started`, `Production`, or `Local Dev`; existing files on disk are untouched). Updated tests with `load_workspace_returns_empty_without_seeding` and `find_request_in_collection_finds_nested_request`.
+    - [shell.rs](file:///d:/projects/rustman/crates/app-ui/src/shell.rs): Added a root `focus_handle: FocusHandle` tracked on the top-level shell `div()` and focused on startup (`focus_handle.focus(window, cx)`), and registered `cx.intercept_keystrokes(...)` for `Ctrl+K` / `Cmd+K` so the Command Palette toggles from anywhere in the app (including when `window.focus` is `None` under `gpui_base::Root`, empty areas, or inside any `Input`/`Editor`).
+  - Verification: `cargo fmt --check`, `cargo clippy --workspace --all-targets` (0 errors; 4 pre-existing `dead_code` warnings), and `cargo test --workspace` (56 passed, 0 failed) all pass.
 - **2026-12-23 — Response Viewer Mouse Selection & Body/Scripts Syntax Highlighting + Full-Height Fix**:
   - `Cargo.toml`: Enabled `features = ["tree-sitter", "tree-sitter-javascript"]` on `gpui-kit` `1.1.0` so `Editor` widgets get native tree-sitter syntax highlighting for JSON and JavaScript (plus folding, mouse selection, and IME support).
   - `app-ui`:

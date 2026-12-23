@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use core_model::{
-    Collection, CollectionFolder, CollectionItem, EnvVariable, Environment, HttpMethod,
-    KeyValueRow, RequestBody, RequestSpec, ResponseData,
+    Collection, CollectionFolder, CollectionItem, Environment, HttpMethod, KeyValueRow,
+    RequestSpec, ResponseData,
 };
 use core_script::ScriptRunResult;
 use core_storage::{HistoryEntry, WorkspaceStore};
@@ -308,91 +308,12 @@ pub fn default_workspace_dir() -> PathBuf {
     PathBuf::from(".").join(".rustman-workspace")
 }
 
-/// Loads collections and environments from disk, seeding starter data if empty.
+/// Loads collections and environments from disk without seeding starter data.
 /// SQLite history is loaded asynchronously after the first frame paints.
-pub fn load_or_seed_workspace(store: &WorkspaceStore) -> (Vec<Collection>, Vec<Environment>) {
-    let mut collections = store.list_collections().unwrap_or_default();
-    let mut environments = store.list_environments().unwrap_or_default();
-
-    if collections.is_empty() {
-        let seeded = build_starter_collection();
-        if store.save_collection(&seeded).is_ok() {
-            collections.push(seeded);
-        }
-    }
-
-    if environments.is_empty() {
-        let prod = build_starter_env("Production", "https://httpbin.org");
-        let local = build_starter_env("Local Dev", "http://127.0.0.1:8080");
-        if store.save_environment(&prod).is_ok() {
-            environments.push(prod);
-        }
-        if store.save_environment(&local).is_ok() {
-            environments.push(local);
-        }
-    }
-
+pub fn load_workspace(store: &WorkspaceStore) -> (Vec<Collection>, Vec<Environment>) {
+    let collections = store.list_collections().unwrap_or_default();
+    let environments = store.list_environments().unwrap_or_default();
     (collections, environments)
-}
-
-fn build_starter_collection() -> Collection {
-    let mut col = Collection::new("Getting Started");
-    col.description = "Starter requests saved locally as YAML".to_owned();
-
-    let mut get_req = RequestSpec::new(HttpMethod::Get, "{{baseUrl}}/get");
-    get_req.name = "GET /get".to_owned();
-    get_req.params.push(KeyValueRow::with_description(
-        "page",
-        "1",
-        "Current page number",
-        true,
-    ));
-    get_req.params.push(KeyValueRow::with_description(
-        "limit",
-        "20",
-        "Items per page",
-        true,
-    ));
-    get_req.params.push(KeyValueRow::with_description(
-        "filter",
-        "unread",
-        "Optional filter",
-        false,
-    ));
-    get_req
-        .headers
-        .push(KeyValueRow::new("Accept", "application/json"));
-
-    let mut post_req = RequestSpec::new(HttpMethod::Post, "{{baseUrl}}/post");
-    post_req.name = "POST /post".to_owned();
-    post_req
-        .headers
-        .push(KeyValueRow::new("Accept", "application/json"));
-    post_req
-        .headers
-        .push(KeyValueRow::new("Content-Type", "application/json"));
-    post_req.body = RequestBody::Json("{\n  \"message\": \"Hello from Rustman\"\n}".to_owned());
-
-    let mut auth_folder = CollectionFolder::new("Examples");
-    let mut status_req = RequestSpec::new(HttpMethod::Get, "{{baseUrl}}/status/200");
-    status_req.name = "GET /status/200".to_owned();
-    status_req
-        .headers
-        .push(KeyValueRow::new("Accept", "application/json"));
-    auth_folder
-        .items
-        .push(CollectionItem::Request(Box::new(status_req)));
-
-    col.items.push(CollectionItem::Request(Box::new(get_req)));
-    col.items.push(CollectionItem::Request(Box::new(post_req)));
-    col.items.push(CollectionItem::Folder(auth_folder));
-    col
-}
-
-fn build_starter_env(name: &str, base_url: &str) -> Environment {
-    let mut env = Environment::new(name);
-    env.variables.push(EnvVariable::new("baseUrl", base_url));
-    env
 }
 
 /// Formats a byte length cleanly (e.g., `420 B`, `4.5 KB`, `1.2 MB`).
@@ -538,14 +459,24 @@ mod tests {
     }
 
     #[test]
-    fn starter_collection_has_nested_items() {
-        let col = build_starter_collection();
-        assert!(col.items.len() >= 3);
-        let first_id = match &col.items[0] {
-            CollectionItem::Request(req) => req.id,
-            _ => panic!("expected first item to be request"),
-        };
-        assert!(find_request_in_collection(&col, first_id).is_some());
+    fn load_workspace_returns_empty_without_seeding() {
+        let dir = std::env::temp_dir().join(format!("rustman-empty-ws-{}", Uuid::new_v4()));
+        let store = WorkspaceStore::open(&dir).expect("open temp workspace");
+        let (collections, environments) = load_workspace(&store);
+        assert!(collections.is_empty());
+        assert!(environments.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn find_request_in_collection_finds_nested_request() {
+        let mut col = Collection::new("Test Collection");
+        let mut folder = CollectionFolder::new("Nested");
+        let req = RequestSpec::new(HttpMethod::Get, "https://example.com/items");
+        let req_id = req.id;
+        folder.items.push(CollectionItem::Request(Box::new(req)));
+        col.items.push(CollectionItem::Folder(folder));
+        assert!(find_request_in_collection(&col, req_id).is_some());
     }
 
     #[test]

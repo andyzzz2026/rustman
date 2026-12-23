@@ -16,9 +16,9 @@ use core_storage::{
     import_postman_environment, resolve_variables,
 };
 use gpui_kit::{
-    Anchor, AnyElement, App, AppContext, Context, Entity, FontWeight, InteractiveElement,
-    IntoElement, KeyBinding, ParentElement, PathPromptOptions, Render, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, Window, actions,
+    Anchor, AnyElement, App, AppContext, Context, Entity, FocusHandle, FontWeight,
+    InteractiveElement, IntoElement, KeyBinding, ParentElement, PathPromptOptions, Render,
+    SharedString, StatefulInteractiveElement, Styled, Subscription, Window, actions,
     assets::IconName,
     component::{
         button::{Button, ButtonVariants},
@@ -43,7 +43,7 @@ use crate::session::{SavedTab, SessionState};
 use crate::state::{
     PromptAction, RequestEditorTab, RequestTab, RightDrawerMode, SidebarMode, TAB_SUSPEND_AFTER,
     TabSource, default_workspace_dir, find_folder_mut, find_request_in_collection,
-    find_request_mut, load_or_seed_workspace, remove_folder, remove_request, truncate_chars,
+    find_request_mut, load_workspace, remove_folder, remove_request, truncate_chars,
 };
 use crate::theme::ObsidianTheme;
 
@@ -131,6 +131,7 @@ pub struct RustmanShell {
     pending_url_sync: Option<String>,
     pending_params_sync: Option<String>,
     pub(crate) editor: RequestEditorInputs,
+    focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -156,7 +157,7 @@ impl RustmanShell {
             .map_err(|err| tracing::error!("Failed to initialize HttpEngine: {err}"))
             .ok();
 
-        let (collections, environments) = load_or_seed_workspace(&workspace);
+        let (collections, environments) = load_workspace(&workspace);
         let session = SessionState::load(workspace.root());
         let active_env_id = session
             .as_ref()
@@ -246,6 +247,28 @@ impl RustmanShell {
             }
         });
 
+        let shell_entity = cx.entity().downgrade();
+        let ctrl_k_sub = cx.intercept_keystrokes(move |event, window, cx| {
+            let ks = &event.keystroke;
+            let is_cmd_k = ks.key.eq_ignore_ascii_case("k")
+                && !ks.modifiers.alt
+                && !ks.modifiers.shift
+                && (ks.modifiers.control || ks.modifiers.platform);
+            if is_cmd_k && let Some(entity) = shell_entity.upgrade() {
+                cx.stop_propagation();
+                entity.update(cx, |this, cx| {
+                    if this.palette_open {
+                        this.close_command_palette(cx);
+                    } else {
+                        this.open_command_palette(window, cx);
+                    }
+                });
+            }
+        });
+
+        let focus_handle = cx.focus_handle();
+        focus_handle.focus(window, cx);
+
         let editor = RequestEditorInputs::new(window, cx);
         let response_editor = cx.new(|cx| {
             EditorState::new(window, cx)
@@ -297,7 +320,14 @@ impl RustmanShell {
             pending_url_sync: None,
             pending_params_sync: None,
             editor,
-            _subscriptions: vec![url_sub, prompt_sub, response_search_sub, palette_sub],
+            focus_handle,
+            _subscriptions: vec![
+                url_sub,
+                prompt_sub,
+                response_search_sub,
+                palette_sub,
+                ctrl_k_sub,
+            ],
         };
         shell.sync_editor_inputs(window, cx);
         shell.sync_env_manager_inputs(window, cx);
@@ -2482,6 +2512,7 @@ impl Render for RustmanShell {
             .font_family(ObsidianTheme::FONT_UI)
             .flex()
             .flex_col()
+            .track_focus(&self.focus_handle)
             .on_action(cx.listener(|this, _: &SendRequest, _, cx| {
                 this.send_active_request(cx);
             }))

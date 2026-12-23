@@ -29,7 +29,10 @@ use gpui_kit::{
     px, size,
 };
 
-icon_assets!(ExtraIcons, [Layers, Clock, Zap, Save, Trash]);
+icon_assets!(
+    ExtraIcons,
+    [Layers, Clock, Zap, Save, Trash, FolderPlus, Upload, Code]
+);
 
 #[derive(Clone, Copy, Debug, Default)]
 struct AppAssets;
