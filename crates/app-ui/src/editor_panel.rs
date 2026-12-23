@@ -22,6 +22,7 @@ use gpui_kit::{
 };
 use uuid::Uuid;
 
+use crate::data_table::{DataTableConfig, TableId, TableRow};
 use crate::request_editor::{
     ensure_json_content_type, format_kv_bulk, parse_kv_bulk, parse_url_query_params, prettify_json,
     sync_url_with_params, validate_json,
@@ -1472,148 +1473,119 @@ impl RustmanShell {
                     .child(Textarea::new(state).appearance(false).bordered(false))
                     .into_any_element()
             } else {
-                div()
-                    .id(SharedString::from(format!("kv-scroll-{kind:?}")))
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    // Column headers
-                    .child(
-                        div()
-                            .h(px(28.0))
-                            .flex_shrink_0()
-                            .px_3()
-                            .border_b_1()
-                            .border_color(t.border_hairline)
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .text_size(px(11.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(t.text_muted)
-                            .child(div().w(px(36.0)).flex_shrink_0())
-                            .child(div().flex_1().min_w_0().child("Key"))
-                            .child(div().flex_1().min_w_0().child("Value"))
-                            .child(div().flex_1().min_w_0().child("Description"))
-                            .child(div().w(px(26.0)).flex_shrink_0()),
-                    )
-                    // Rows
-                    .children(rows_meta.into_iter().zip(row_inputs.iter()).map(
-                        |((row_id, enabled), inputs)| {
-                            let entity = cx.entity();
-                            div()
-                                .h(px(36.0))
-                                .flex_shrink_0()
-                                .px_3()
-                                .border_b_1()
-                                .border_color(t.border_hairline)
-                                .flex()
-                                .items_center()
-                                .gap_3()
-                                .hover(|s| s.bg(t.bg_hover))
-                                // Toggle Switch
-                                .child(
-                                    div().w(px(36.0)).flex_shrink_0().child(
-                                        Switch::new(SharedString::from(format!("sw-{row_id}")))
-                                            .checked(enabled)
-                                            .with_size(Size::Small)
-                                            .color(t.accent_cyan)
-                                            .on_change(move |checked, _, cx| {
-                                                let val = *checked;
-                                                entity.update(cx, |this, cx| {
-                                                    this.toggle_kv_row(kind, row_id, val, cx);
-                                                });
-                                            }),
-                                    ),
-                                )
-                                // Key
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .font_family(ObsidianTheme::FONT_MONO)
-                                        .text_size(px(12.0))
-                                        .opacity(if enabled { 1.0 } else { 0.5 })
-                                        .child(
-                                            Input::new(&inputs.key)
-                                                .appearance(false)
-                                                .bordered(false)
-                                                .focus_bordered(false),
-                                        ),
-                                )
-                                // Value
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .font_family(ObsidianTheme::FONT_MONO)
-                                        .text_size(px(12.0))
-                                        .opacity(if enabled { 1.0 } else { 0.5 })
-                                        .child(
-                                            Input::new(&inputs.value)
-                                                .appearance(false)
-                                                .bordered(false)
-                                                .focus_bordered(false),
-                                        ),
-                                )
-                                // Description
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .text_size(px(12.0))
-                                        .text_color(t.text_secondary)
-                                        .opacity(if enabled { 1.0 } else { 0.5 })
-                                        .child(
-                                            Input::new(&inputs.description)
-                                                .appearance(false)
-                                                .bordered(false)
-                                                .focus_bordered(false),
-                                        ),
-                                )
-                                // Delete button
-                                .child(
-                                    div()
-                                        .id(SharedString::from(format!("del-kv-{row_id}")))
-                                        .w(px(26.0))
-                                        .h(px(26.0))
-                                        .flex_shrink_0()
-                                        .rounded(px(5.0))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .cursor_pointer()
-                                        .text_color(t.text_muted)
-                                        .hover(|s| s.bg(t.bg_elevated).text_color(t.status_danger))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.delete_kv_row(kind, row_id, cx);
-                                        }))
-                                        .child(IconName::Trash),
-                                )
-                        },
-                    ))
-                    // Add row button
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("add-kv-{kind:?}")))
-                            .h(px(34.0))
-                            .flex_shrink_0()
-                            .px_3()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .cursor_pointer()
+                let table_id = match kind {
+                    KvTableKind::Params => TableId::Params,
+                    KvTableKind::Headers => TableId::Headers,
+                    KvTableKind::FormUrlEncoded => TableId::FormUrlEncoded,
+                };
+
+                let rows: Vec<TableRow> = rows_meta
+                    .into_iter()
+                    .zip(row_inputs.iter())
+                    .map(|((row_id, enabled), inputs)| {
+                        let entity = cx.entity();
+                        let toggle_cell = Switch::new(SharedString::from(format!("sw-{row_id}")))
+                            .checked(enabled)
+                            .with_size(Size::Small)
+                            .color(t.accent_cyan)
+                            .on_change(move |checked, _, cx| {
+                                let val = *checked;
+                                entity.update(cx, |this, cx| {
+                                    this.toggle_kv_row(kind, row_id, val, cx);
+                                });
+                            })
+                            .into_any_element();
+
+                        let key_cell = div()
+                            .font_family(ObsidianTheme::FONT_MONO)
                             .text_size(px(12.0))
+                            .opacity(if enabled { 1.0 } else { 0.5 })
+                            .child(
+                                Input::new(&inputs.key)
+                                    .appearance(false)
+                                    .bordered(false)
+                                    .focus_bordered(false),
+                            )
+                            .into_any_element();
+
+                        let value_cell = div()
+                            .font_family(ObsidianTheme::FONT_MONO)
+                            .text_size(px(12.0))
+                            .opacity(if enabled { 1.0 } else { 0.5 })
+                            .child(
+                                Input::new(&inputs.value)
+                                    .appearance(false)
+                                    .bordered(false)
+                                    .focus_bordered(false),
+                            )
+                            .into_any_element();
+
+                        let desc_cell = div()
+                            .text_size(px(12.0))
+                            .text_color(t.text_secondary)
+                            .opacity(if enabled { 1.0 } else { 0.5 })
+                            .child(
+                                Input::new(&inputs.description)
+                                    .appearance(false)
+                                    .bordered(false)
+                                    .focus_bordered(false),
+                            )
+                            .into_any_element();
+
+                        let delete_cell = div()
+                            .id(SharedString::from(format!("del-kv-{row_id}")))
+                            .w(px(26.0))
+                            .h(px(26.0))
+                            .rounded(px(5.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
                             .text_color(t.text_muted)
-                            .hover(|s| s.bg(t.bg_hover).text_color(t.text_primary))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.add_kv_row(kind, window, cx);
+                            .hover(|s| s.bg(t.bg_elevated).text_color(t.status_danger))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.delete_kv_row(kind, row_id, cx);
                             }))
-                            .child(add_label),
+                            .child(IconName::Trash)
+                            .into_any_element();
+
+                        TableRow::new(vec![
+                            toggle_cell,
+                            key_cell,
+                            value_cell,
+                            desc_cell,
+                            delete_cell,
+                        ])
+                    })
+                    .collect();
+
+                let footer = div()
+                    .id(SharedString::from(format!("add-kv-{kind:?}")))
+                    .h(px(34.0))
+                    .flex_shrink_0()
+                    .px_3()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .cursor_pointer()
+                    .text_size(px(12.0))
+                    .text_color(t.text_muted)
+                    .hover(|s| s.bg(t.bg_hover).text_color(t.text_primary))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.add_kv_row(kind, window, cx);
+                    }))
+                    .child(add_label)
+                    .into_any_element();
+
+                self.render_data_table(
+                    DataTableConfig::new(
+                        table_id,
+                        SharedString::from(format!("kv-scroll-{kind:?}")),
+                        rows,
                     )
-                    .into_any_element()
+                    .footer(footer),
+                    cx,
+                )
             })
     }
 
@@ -2040,205 +2012,200 @@ impl RustmanShell {
             })
             .unwrap_or_default();
 
-        div()
-            .id("multipart-scroll")
-            .size_full()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .children(
-                fields
-                    .into_iter()
-                    .zip(self.editor.multipart_rows.iter())
-                    .map(|(field, inputs)| {
-                        let row_id = field.id;
-                        let enabled = field.enabled;
-                        let is_file = matches!(field.value, MultipartFieldValue::File { .. });
-                        let file_label = match &field.value {
-                            MultipartFieldValue::File {
-                                path, file_name, ..
-                            } => file_name
-                                .clone()
-                                .unwrap_or_else(|| path.to_string_lossy().into_owned()),
-                            MultipartFieldValue::Text(_) => String::new(),
-                        };
-                        let entity = cx.entity();
+        let rows: Vec<TableRow> = fields
+            .into_iter()
+            .zip(self.editor.multipart_rows.iter())
+            .map(|(field, inputs)| {
+                let row_id = field.id;
+                let enabled = field.enabled;
+                let is_file = matches!(field.value, MultipartFieldValue::File { .. });
+                let file_label = match &field.value {
+                    MultipartFieldValue::File {
+                        path, file_name, ..
+                    } => file_name
+                        .clone()
+                        .unwrap_or_else(|| path.to_string_lossy().into_owned()),
+                    MultipartFieldValue::Text(_) => String::new(),
+                };
+                let entity = cx.entity();
 
-                        div()
-                            .h(px(36.0))
-                            .flex_shrink_0()
-                            .px_3()
-                            .border_b_1()
-                            .border_color(t.border_hairline)
-                            .flex()
-                            .items_center()
-                            .gap_2p5()
-                            .child(
-                                Switch::new(SharedString::from(format!("mp-sw-{row_id}")))
-                                    .checked(enabled)
-                                    .with_size(Size::Small)
-                                    .color(t.accent_cyan)
-                                    .on_change(move |checked, _, cx| {
-                                        let val = *checked;
-                                        entity.update(cx, |this, cx| {
-                                            if let Some(tab) = this.active_tab_mut()
-                                                && let RequestBody::Multipart(fields) =
-                                                    &mut tab.spec.body
-                                                && let Some(f) =
-                                                    fields.iter_mut().find(|f| f.id == row_id)
-                                            {
-                                                f.enabled = val;
-                                                tab.dirty = true;
-                                                cx.notify();
-                                            }
-                                        });
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .w(px(140.0))
-                                    .font_family(ObsidianTheme::FONT_MONO)
-                                    .text_size(px(12.0))
-                                    .child(
-                                        Input::new(&inputs.key)
-                                            .appearance(false)
-                                            .bordered(false)
-                                            .focus_bordered(false),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("mp-kind-{row_id}")))
-                                    .px_1p5()
-                                    .py(px(2.0))
-                                    .rounded(px(4.0))
-                                    .cursor_pointer()
-                                    .bg(t.bg_elevated)
-                                    .border_1()
-                                    .border_color(t.border_hairline)
-                                    .text_size(px(10.5))
-                                    .text_color(t.text_secondary)
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        if let Some(tab) = this.active_tab_mut()
-                                            && let RequestBody::Multipart(fields) =
-                                                &mut tab.spec.body
-                                            && let Some(f) =
-                                                fields.iter_mut().find(|f| f.id == row_id)
-                                        {
-                                            f.value = if is_file {
-                                                MultipartFieldValue::Text(String::new())
-                                            } else {
-                                                MultipartFieldValue::File {
-                                                    path: std::path::PathBuf::new(),
-                                                    file_name: None,
-                                                    content_type: None,
-                                                }
-                                            };
-                                            tab.dirty = true;
-                                        }
-                                        this.sync_editor_inputs(window, cx);
-                                        cx.notify();
-                                    }))
-                                    .child(if is_file { "File" } else { "Text" }),
-                            )
-                            .child(if is_file {
-                                div()
-                                    .id(SharedString::from(format!("mp-pick-{row_id}")))
-                                    .flex_1()
-                                    .min_w_0()
-                                    .px_2()
-                                    .py(px(3.0))
-                                    .rounded(px(5.0))
-                                    .cursor_pointer()
-                                    .bg(t.bg_elevated)
-                                    .border_1()
-                                    .border_color(t.border_hairline)
-                                    .text_size(px(11.5))
-                                    .text_color(if file_label.is_empty() {
-                                        t.text_muted
-                                    } else {
-                                        t.text_primary
-                                    })
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.pick_multipart_file(row_id, cx);
-                                    }))
-                                    .child(if file_label.is_empty() {
-                                        "Choose file...".to_owned()
-                                    } else {
-                                        file_label
-                                    })
-                                    .into_any_element()
-                            } else {
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .font_family(ObsidianTheme::FONT_MONO)
-                                    .text_size(px(12.0))
-                                    .child(
-                                        Input::new(&inputs.text_value)
-                                            .appearance(false)
-                                            .bordered(false)
-                                            .focus_bordered(false),
-                                    )
-                                    .into_any_element()
-                            })
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_size(px(12.0))
-                                    .text_color(t.text_secondary)
-                                    .child(
-                                        Input::new(&inputs.description)
-                                            .appearance(false)
-                                            .bordered(false)
-                                            .focus_bordered(false),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("mp-del-{row_id}")))
-                                    .w(px(26.0))
-                                    .h(px(26.0))
-                                    .rounded(px(5.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .text_color(t.text_muted)
-                                    .hover(|s| s.bg(t.bg_elevated).text_color(t.status_danger))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if let Some(tab) = this.active_tab_mut()
-                                            && let RequestBody::Multipart(fields) =
-                                                &mut tab.spec.body
-                                        {
-                                            fields.retain(|f| f.id != row_id);
-                                            tab.dirty = true;
-                                        }
-                                        this.editor.multipart_rows.retain(|r| r.id != row_id);
-                                        cx.notify();
-                                    }))
-                                    .child(IconName::Trash),
-                            )
-                    }),
-            )
-            .child(
-                div()
-                    .id("mp-add-btn")
-                    .h(px(34.0))
-                    .flex_shrink_0()
-                    .px_3()
+                let toggle_cell = Switch::new(SharedString::from(format!("mp-sw-{row_id}")))
+                    .checked(enabled)
+                    .with_size(Size::Small)
+                    .color(t.accent_cyan)
+                    .on_change(move |checked, _, cx| {
+                        let val = *checked;
+                        entity.update(cx, |this, cx| {
+                            if let Some(tab) = this.active_tab_mut()
+                                && let RequestBody::Multipart(fields) = &mut tab.spec.body
+                                && let Some(f) = fields.iter_mut().find(|f| f.id == row_id)
+                            {
+                                f.enabled = val;
+                                tab.dirty = true;
+                                cx.notify();
+                            }
+                        });
+                    })
+                    .into_any_element();
+
+                let key_cell = div()
+                    .font_family(ObsidianTheme::FONT_MONO)
+                    .text_size(px(12.0))
+                    .opacity(if enabled { 1.0 } else { 0.5 })
+                    .child(
+                        Input::new(&inputs.key)
+                            .appearance(false)
+                            .bordered(false)
+                            .focus_bordered(false),
+                    )
+                    .into_any_element();
+
+                let type_cell = div()
                     .flex()
                     .items_center()
-                    .cursor_pointer()
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("mp-kind-{row_id}")))
+                            .px_1p5()
+                            .py(px(2.0))
+                            .rounded(px(4.0))
+                            .cursor_pointer()
+                            .bg(t.bg_elevated)
+                            .border_1()
+                            .border_color(t.border_hairline)
+                            .text_size(px(10.5))
+                            .text_color(t.text_secondary)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                if let Some(tab) = this.active_tab_mut()
+                                    && let RequestBody::Multipart(fields) = &mut tab.spec.body
+                                    && let Some(f) = fields.iter_mut().find(|f| f.id == row_id)
+                                {
+                                    f.value = if is_file {
+                                        MultipartFieldValue::Text(String::new())
+                                    } else {
+                                        MultipartFieldValue::File {
+                                            path: std::path::PathBuf::new(),
+                                            file_name: None,
+                                            content_type: None,
+                                        }
+                                    };
+                                    tab.dirty = true;
+                                }
+                                this.sync_editor_inputs(window, cx);
+                                cx.notify();
+                            }))
+                            .child(if is_file { "File" } else { "Text" }),
+                    )
+                    .into_any_element();
+
+                let value_cell = if is_file {
+                    div()
+                        .id(SharedString::from(format!("mp-pick-{row_id}")))
+                        .px_2()
+                        .py(px(3.0))
+                        .rounded(px(5.0))
+                        .cursor_pointer()
+                        .bg(t.bg_elevated)
+                        .border_1()
+                        .border_color(t.border_hairline)
+                        .text_size(px(11.5))
+                        .text_color(if file_label.is_empty() {
+                            t.text_muted
+                        } else {
+                            t.text_primary
+                        })
+                        .opacity(if enabled { 1.0 } else { 0.5 })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.pick_multipart_file(row_id, cx);
+                        }))
+                        .child(if file_label.is_empty() {
+                            "Choose file...".to_owned()
+                        } else {
+                            file_label
+                        })
+                        .into_any_element()
+                } else {
+                    div()
+                        .font_family(ObsidianTheme::FONT_MONO)
+                        .text_size(px(12.0))
+                        .opacity(if enabled { 1.0 } else { 0.5 })
+                        .child(
+                            Input::new(&inputs.text_value)
+                                .appearance(false)
+                                .bordered(false)
+                                .focus_bordered(false),
+                        )
+                        .into_any_element()
+                };
+
+                let desc_cell = div()
                     .text_size(px(12.0))
+                    .text_color(t.text_secondary)
+                    .opacity(if enabled { 1.0 } else { 0.5 })
+                    .child(
+                        Input::new(&inputs.description)
+                            .appearance(false)
+                            .bordered(false)
+                            .focus_bordered(false),
+                    )
+                    .into_any_element();
+
+                let delete_cell = div()
+                    .id(SharedString::from(format!("mp-del-{row_id}")))
+                    .w(px(26.0))
+                    .h(px(26.0))
+                    .rounded(px(5.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
                     .text_color(t.text_muted)
-                    .hover(|s| s.bg(t.bg_hover).text_color(t.text_primary))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.add_multipart_field(window, cx);
+                    .hover(|s| s.bg(t.bg_elevated).text_color(t.status_danger))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(tab) = this.active_tab_mut()
+                            && let RequestBody::Multipart(fields) = &mut tab.spec.body
+                        {
+                            fields.retain(|f| f.id != row_id);
+                            tab.dirty = true;
+                        }
+                        this.editor.multipart_rows.retain(|r| r.id != row_id);
+                        cx.notify();
                     }))
-                    .child("+ Add multipart field"),
-            )
+                    .child(IconName::Trash)
+                    .into_any_element();
+
+                TableRow::new(vec![
+                    toggle_cell,
+                    key_cell,
+                    type_cell,
+                    value_cell,
+                    desc_cell,
+                    delete_cell,
+                ])
+            })
+            .collect();
+
+        let footer = div()
+            .id("mp-add-btn")
+            .h(px(34.0))
+            .flex_shrink_0()
+            .px_3()
+            .flex()
+            .items_center()
+            .cursor_pointer()
+            .text_size(px(12.0))
+            .text_color(t.text_muted)
+            .hover(|s| s.bg(t.bg_hover).text_color(t.text_primary))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.add_multipart_field(window, cx);
+            }))
+            .child("+ Add multipart field")
+            .into_any_element();
+
+        self.render_data_table(
+            DataTableConfig::new(TableId::Multipart, "multipart-scroll", rows).footer(footer),
+            cx,
+        )
     }
 
     fn render_scripts_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {

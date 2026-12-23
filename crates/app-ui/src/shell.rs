@@ -34,6 +34,7 @@ use gpui_kit::{
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+use crate::data_table::TableLayouts;
 use crate::editor_panel::RequestEditorInputs;
 use crate::env_manager::EnvManagerState;
 use crate::request_editor::{parse_url_query_params, strip_url_query};
@@ -124,6 +125,7 @@ pub struct RustmanShell {
     pub(crate) palette_input: Entity<InputState>,
     pub(crate) env_manager: EnvManagerState,
     pub(crate) pending_env_sync: bool,
+    pub(crate) table_layouts: TableLayouts,
 
     // Inputs
     url_input: Entity<InputState>,
@@ -327,6 +329,7 @@ impl RustmanShell {
             palette_input,
             env_manager,
             pending_env_sync: false,
+            table_layouts: TableLayouts::default(),
             url_input,
             prompt_action: None,
             prompt_input,

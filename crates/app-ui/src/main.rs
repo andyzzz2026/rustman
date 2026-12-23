@@ -3,6 +3,7 @@
 //! Rustman desktop application entry point.
 
 mod command_palette;
+mod data_table;
 mod editor_panel;
 mod env_manager;
 mod request_editor;

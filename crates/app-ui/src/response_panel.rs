@@ -16,6 +16,7 @@ use gpui_kit::{
     px, relative,
 };
 
+use crate::data_table::{DataTableConfig, TableId, TableRow};
 use crate::response_model::{ParsedResponseBody, ResponseBodyMode, ResponseTab};
 use crate::runtime;
 use crate::shell::RustmanShell;
@@ -326,8 +327,12 @@ impl RustmanShell {
                     } else if let Some(resp) = response {
                         match self.active_response_tab {
                             ResponseTab::Body => self.render_response_body_tab(resp, cx),
-                            ResponseTab::Headers => self.render_response_headers_tab(&resp.headers),
-                            ResponseTab::Cookies => self.render_response_cookies_tab(&resp.cookies),
+                            ResponseTab::Headers => {
+                                self.render_response_headers_tab(&resp.headers, cx)
+                            }
+                            ResponseTab::Cookies => {
+                                self.render_response_cookies_tab(&resp.cookies, cx)
+                            }
                             ResponseTab::TestResults => self.render_test_results_tab(),
                             ResponseTab::Timing => self.render_response_timing_tab(&resp.timing),
                         }
@@ -908,7 +913,11 @@ impl RustmanShell {
             .into_any_element()
     }
 
-    fn render_response_headers_tab(&self, headers: &[HeaderEntry]) -> gpui_kit::AnyElement {
+    fn render_response_headers_tab(
+        &self,
+        headers: &[HeaderEntry],
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
         let t = self.theme;
         if headers.is_empty() {
             return div()
@@ -919,63 +928,40 @@ impl RustmanShell {
                 .into_any_element();
         }
 
-        div()
-            .id("resp-headers-scroll")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .h(px(28.0))
-                            .px_3()
-                            .bg(t.bg_elevated)
-                            .border_b_1()
-                            .border_color(t.border_hairline)
-                            .flex()
-                            .items_center()
-                            .text_size(px(11.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(t.text_secondary)
-                            .child(div().w(px(220.0)).flex_shrink_0().child("Header"))
-                            .child(div().flex_1().child("Value")),
-                    )
-                    .children(headers.iter().map(|h| {
-                        div()
-                            .px_3()
-                            .py_1p5()
-                            .border_b_1()
-                            .border_color(t.border_hairline)
-                            .flex()
-                            .items_start()
-                            .gap_2()
-                            .font_family(ObsidianTheme::FONT_MONO)
-                            .text_size(px(12.0))
-                            .hover(|s| s.bg(ObsidianTheme::tint(t.bg_hover, 0.45)))
-                            .child(
-                                div()
-                                    .w(px(220.0))
-                                    .flex_shrink_0()
-                                    .text_color(t.syntax_key)
-                                    .child(h.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_color(t.text_primary)
-                                    .child(h.value.clone()),
-                            )
-                    })),
-            )
-            .into_any_element()
+        let rows: Vec<TableRow> = headers
+            .iter()
+            .map(|h| {
+                let name_cell = div()
+                    .font_family(ObsidianTheme::FONT_MONO)
+                    .text_size(px(12.0))
+                    .text_color(t.syntax_key)
+                    .child(h.name.clone())
+                    .into_any_element();
+                let value_cell = div()
+                    .font_family(ObsidianTheme::FONT_MONO)
+                    .text_size(px(12.0))
+                    .text_color(t.text_primary)
+                    .child(h.value.clone())
+                    .into_any_element();
+                TableRow::new(vec![name_cell, value_cell])
+                    .auto_height()
+                    .align_start()
+            })
+            .collect();
+
+        self.render_data_table(
+            DataTableConfig::new(TableId::ResponseHeaders, "resp-headers-scroll", rows)
+                .header_elevated(true)
+                .row_padding_y(6.0),
+            cx,
+        )
     }
 
-    fn render_response_cookies_tab(&self, cookies: &[CookieEntry]) -> gpui_kit::AnyElement {
+    fn render_response_cookies_tab(
+        &self,
+        cookies: &[CookieEntry],
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
         let t = self.theme;
         if cookies.is_empty() {
             return div()
@@ -986,94 +972,64 @@ impl RustmanShell {
                 .into_any_element();
         }
 
-        div()
-            .id("resp-cookies-scroll")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .h(px(28.0))
-                            .px_3()
-                            .bg(t.bg_elevated)
-                            .border_b_1()
-                            .border_color(t.border_hairline)
-                            .flex()
-                            .items_center()
-                            .text_size(px(11.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(t.text_secondary)
-                            .child(div().w(px(160.0)).flex_shrink_0().child("Name"))
-                            .child(div().flex_1().child("Value"))
-                            .child(div().w(px(130.0)).flex_shrink_0().child("Domain / Path"))
-                            .child(div().w(px(110.0)).flex_shrink_0().child("Flags")),
-                    )
-                    .children(cookies.iter().map(|c| {
-                        let scope = format!(
-                            "{} {}",
-                            c.domain.as_deref().unwrap_or("-"),
-                            c.path.as_deref().unwrap_or("/")
-                        );
-                        let mut flags = Vec::new();
-                        if c.http_only {
-                            flags.push("HttpOnly");
-                        }
-                        if c.secure {
-                            flags.push("Secure");
-                        }
-                        let flags_text = if flags.is_empty() {
-                            "-".to_owned()
-                        } else {
-                            flags.join(" · ")
-                        };
+        let rows: Vec<TableRow> = cookies
+            .iter()
+            .map(|c| {
+                let scope = format!(
+                    "{} {}",
+                    c.domain.as_deref().unwrap_or("-"),
+                    c.path.as_deref().unwrap_or("/")
+                );
+                let mut flags = Vec::new();
+                if c.http_only {
+                    flags.push("HttpOnly");
+                }
+                if c.secure {
+                    flags.push("Secure");
+                }
+                let flags_text = if flags.is_empty() {
+                    "-".to_owned()
+                } else {
+                    flags.join(" · ")
+                };
 
-                        div()
-                            .px_3()
-                            .py_1p5()
-                            .border_b_1()
-                            .border_color(t.border_hairline)
-                            .flex()
-                            .items_start()
-                            .gap_2()
-                            .font_family(ObsidianTheme::FONT_MONO)
-                            .text_size(px(12.0))
-                            .hover(|s| s.bg(ObsidianTheme::tint(t.bg_hover, 0.45)))
-                            .child(
-                                div()
-                                    .w(px(160.0))
-                                    .flex_shrink_0()
-                                    .text_color(t.syntax_key)
-                                    .child(c.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_color(t.text_primary)
-                                    .child(c.value.clone()),
-                            )
-                            .child(
-                                div()
-                                    .w(px(130.0))
-                                    .flex_shrink_0()
-                                    .text_color(t.text_secondary)
-                                    .child(scope),
-                            )
-                            .child(
-                                div()
-                                    .w(px(110.0))
-                                    .flex_shrink_0()
-                                    .text_color(t.text_muted)
-                                    .child(flags_text),
-                            )
-                    })),
-            )
-            .into_any_element()
+                let name_cell = div()
+                    .font_family(ObsidianTheme::FONT_MONO)
+                    .text_size(px(12.0))
+                    .text_color(t.syntax_key)
+                    .child(c.name.clone())
+                    .into_any_element();
+                let value_cell = div()
+                    .font_family(ObsidianTheme::FONT_MONO)
+                    .text_size(px(12.0))
+                    .text_color(t.text_primary)
+                    .child(c.value.clone())
+                    .into_any_element();
+                let scope_cell = div()
+                    .font_family(ObsidianTheme::FONT_MONO)
+                    .text_size(px(12.0))
+                    .text_color(t.text_secondary)
+                    .child(scope)
+                    .into_any_element();
+                let flags_cell = div()
+                    .font_family(ObsidianTheme::FONT_MONO)
+                    .text_size(px(12.0))
+                    .text_color(t.text_muted)
+                    .child(flags_text)
+                    .into_any_element();
+
+                TableRow::new(vec![name_cell, value_cell, scope_cell, flags_cell])
+                    .auto_height()
+                    .align_start()
+            })
+            .collect();
+
+        self.render_data_table(
+            DataTableConfig::new(TableId::ResponseCookies, "resp-cookies-scroll", rows)
+                .header_elevated(true)
+                .row_padding_y(6.0),
+            cx,
+        )
     }
 
     fn render_test_results_tab(&self) -> gpui_kit::AnyElement {

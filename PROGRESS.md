@@ -7,6 +7,12 @@
 - **Future Work Mode**: Ad-hoc feature requests, bug fixes, and enhancements guided by `AGENTS.md` and `DESIGN_SYSTEM.md`.
 
 ## Post-Launch Updates
+- **2026-12-23 — Shared Resizable `DataTable` Component Across All Tables**:
+  - `app-ui`:
+    - [data_table.rs](file:///d:/projects/rustman/crates/app-ui/src/data_table.rs): Added reusable `DataTable` component (`TableId`, `TableColumn`, `TableState`, `TableLayouts`, `TableRow`, `DataTableConfig`, `RustmanShell::render_data_table`) supporting smooth mouse-drag column width resizing (`on_mouse_down` + `on_drag` + `on_drag_move` with `cursor_col_resize()` handles and `accent_cyan` hover highlight), double-click column width reset, sticky headers, optional empty states/footers, and 3 unit tests covering bounds clamping, isolated per-table drag state, and default layouts.
+    - [main.rs](file:///d:/projects/rustman/crates/app-ui/src/main.rs) & [shell.rs](file:///d:/projects/rustman/crates/app-ui/src/shell.rs): Registered `data_table` module and added `table_layouts: TableLayouts` to `RustmanShell` (session-scoped in-memory column widths, independent per table).
+    - [editor_panel.rs](file:///d:/projects/rustman/crates/app-ui/src/editor_panel.rs), [env_manager.rs](file:///d:/projects/rustman/crates/app-ui/src/env_manager.rs), [response_panel.rs](file:///d:/projects/rustman/crates/app-ui/src/response_panel.rs): Migrated all 7 tables in the app to `render_data_table` — Request **Params**, **Headers**, **Body (`x-www-form-urlencoded`)**, **Body (`multipart/form-data`, now with a consistent header row)**, **Environments**, **Response Headers**, and **Response Cookies**.
+  - Verification: `cargo fmt --check`, `cargo clippy --workspace --all-targets` (0 errors, 0 new warnings), and `cargo test --workspace` (60 passed, 0 failed) all pass.
 - **2026-12-23 — Center Workspace Environment Editor & Full Environment CRUD**:
   - `core-storage`: Added `WorkspaceStore::rename_environment` and `WorkspaceStore::rename_collection` in [workspace.rs](file:///d:/projects/rustman/crates/core-storage/src/workspace.rs) (with test `rename_environment_and_collection_remove_old_slugs` in [storage.rs](file:///d:/projects/rustman/crates/core-storage/tests/storage.rs)) so renaming removes stale slug files/directories on disk.
   - `app-ui`:

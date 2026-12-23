@@ -18,6 +18,7 @@ use gpui_kit::{
 };
 use uuid::Uuid;
 
+use crate::data_table::{DataTableConfig, TableId, TableRow};
 use crate::shell::RustmanShell;
 use crate::state::ActiveWorkspaceView;
 use crate::theme::ObsidianTheme;
@@ -736,53 +737,11 @@ impl RustmanShell {
                                     .child("Use {{variable}} in URLs, headers, auth & body"),
                             ),
                     )
-                    // Table header
-                    .child(
-                        div()
-                            .h(px(32.0))
-                            .px_4()
-                            .bg(t.bg_elevated)
-                            .border_b_1()
-                            .border_color(t.border_hairline)
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .text_size(px(11.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(t.text_secondary)
-                            .child(div().w(px(40.0)).flex_shrink_0())
-                            .child(div().flex_1().min_w_0().child("VARIABLE"))
-                            .child(div().flex_1().min_w_0().child("VALUE"))
-                            .child(div().w(px(88.0)).flex_shrink_0().child("TYPE"))
-                            .child(div().flex_1().min_w_0().child("DESCRIPTION"))
-                            .child(div().w(px(52.0)).flex_shrink_0()),
-                    )
-                    // Scrollable variable rows
-                    .child(
-                        div()
-                            .id("env-manager-scroll")
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .when(filtered_pairs.is_empty(), |this| {
-                                this.child(
-                                    div()
-                                        .p_8()
-                                        .flex()
-                                        .flex_col()
-                                        .items_center()
-                                        .justify_center()
-                                        .gap_2()
-                                        .text_size(px(12.5))
-                                        .text_color(t.text_muted)
-                                        .child(if total_count == 0 {
-                                            "No variables yet. Click + Add Variable to define your first environment variable."
-                                        } else {
-                                            "No variables match your filter."
-                                        }),
-                                )
-                            })
-                            .children(filtered_pairs.into_iter().map(|(var, row)| {
+                    // Variables table (shared resizable DataTable)
+                    .child({
+                        let table_rows: Vec<TableRow> = filtered_pairs
+                            .into_iter()
+                            .map(|(var, row)| {
                                 let var_id = var.id;
                                 let enabled = var.enabled;
                                 let is_secret = var.is_secret;
@@ -790,193 +749,194 @@ impl RustmanShell {
                                 let weak_type = weak.clone();
                                 let weak_sw = weak.clone();
 
-                                div()
-                                    .px_4()
-                                    .py_1p5()
-                                    .border_b_1()
-                                    .border_color(ObsidianTheme::tint(t.border_hairline, 0.7))
+                                let toggle_cell = Switch::new(SharedString::from(format!(
+                                    "env-sw-{var_id}"
+                                )))
+                                .checked(enabled)
+                                .with_size(Size::Small)
+                                .color(t.accent_cyan)
+                                .on_change(move |checked, _, cx| {
+                                    let _ = weak_sw.update(cx, |shell, cx| {
+                                        shell.toggle_env_var_enabled(var_id, *checked, cx);
+                                    });
+                                })
+                                .into_any_element();
+
+                                let key_cell = div()
+                                    .font_family(ObsidianTheme::FONT_MONO)
+                                    .text_size(px(12.5))
+                                    .child(
+                                        Input::new(&row.key)
+                                            .appearance(false)
+                                            .bordered(false)
+                                            .focus_bordered(false),
+                                    )
+                                    .into_any_element();
+
+                                let value_cell = div()
+                                    .font_family(ObsidianTheme::FONT_MONO)
+                                    .text_size(px(12.5))
+                                    .child(
+                                        Input::new(&row.value)
+                                            .appearance(false)
+                                            .bordered(false)
+                                            .focus_bordered(false),
+                                    )
+                                    .into_any_element();
+
+                                let type_cell = Button::new(SharedString::from(format!(
+                                    "env-type-{var_id}"
+                                )))
+                                .ghost()
+                                .compact()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .text_size(px(11.5))
+                                        .text_color(if is_secret {
+                                            t.status_warning
+                                        } else {
+                                            t.text_secondary
+                                        })
+                                        .child(var_type.label())
+                                        .child(IconName::ChevronDown),
+                                )
+                                .dropdown_menu_with_anchor(
+                                    Anchor::TopRight,
+                                    move |mut menu, _, _| {
+                                        for candidate in EnvVarType::ALL {
+                                            let weak = weak_type.clone();
+                                            menu = menu.item(
+                                                PopupMenuItem::new(candidate.label())
+                                                    .checked(candidate == var_type)
+                                                    .on_click(move |_, window, cx| {
+                                                        let _ = weak.update(cx, |shell, cx| {
+                                                            shell.set_env_var_type(
+                                                                var_id, candidate, window, cx,
+                                                            );
+                                                        });
+                                                    }),
+                                            );
+                                        }
+                                        menu
+                                    },
+                                )
+                                .into_any_element();
+
+                                let desc_cell = div()
+                                    .text_size(px(12.0))
+                                    .text_color(t.text_secondary)
+                                    .child(
+                                        Input::new(&row.description)
+                                            .appearance(false)
+                                            .bordered(false)
+                                            .focus_bordered(false),
+                                    )
+                                    .into_any_element();
+
+                                let actions_cell = div()
                                     .flex()
                                     .items_center()
-                                    .gap_3()
-                                    .when(!enabled, |s| s.opacity(0.55))
-                                    .hover(|s| s.bg(ObsidianTheme::tint(t.bg_hover, 0.4)))
-                                    // Enabled switch
-                                    .child(
-                                        div().w(px(40.0)).flex_shrink_0().child(
-                                            Switch::new(SharedString::from(format!(
-                                                "env-sw-{var_id}"
-                                            )))
-                                            .checked(enabled)
-                                            .with_size(Size::Small)
-                                            .color(t.accent_cyan)
-                                            .on_change(move |checked, _, cx| {
-                                                let _ = weak_sw.update(cx, |shell, cx| {
-                                                    shell.toggle_env_var_enabled(
-                                                        var_id, *checked, cx,
-                                                    );
-                                                });
-                                            }),
-                                        ),
-                                    )
-                                    // Key
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .font_family(ObsidianTheme::FONT_MONO)
-                                            .text_size(px(12.5))
-                                            .child(
-                                                Input::new(&row.key)
-                                                    .appearance(false)
-                                                    .bordered(false)
-                                                    .focus_bordered(false),
-                                            ),
-                                    )
-                                    // Value
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .font_family(ObsidianTheme::FONT_MONO)
-                                            .text_size(px(12.5))
-                                            .child(
-                                                Input::new(&row.value)
-                                                    .appearance(false)
-                                                    .bordered(false)
-                                                    .focus_bordered(false),
-                                            ),
-                                    )
-                                    // Type selector
-                                    .child(
-                                        div().w(px(88.0)).flex_shrink_0().child(
-                                            Button::new(SharedString::from(format!(
-                                                "env-type-{var_id}"
-                                            )))
-                                            .ghost()
-                                            .compact()
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap_1()
-                                                    .text_size(px(11.5))
-                                                    .text_color(if is_secret {
-                                                        t.status_warning
-                                                    } else {
-                                                        t.text_secondary
-                                                    })
-                                                    .child(var_type.label())
-                                                    .child(IconName::ChevronDown),
-                                            )
-                                            .dropdown_menu_with_anchor(
-                                                Anchor::TopRight,
-                                                move |mut menu, _, _| {
-                                                    for candidate in EnvVarType::ALL {
-                                                        let weak = weak_type.clone();
-                                                        menu = menu.item(
-                                                            PopupMenuItem::new(candidate.label())
-                                                                .checked(candidate == var_type)
-                                                                .on_click(move |_, window, cx| {
-                                                                    let _ = weak.update(
-                                                                        cx,
-                                                                        |shell, cx| {
-                                                                            shell.set_env_var_type(
-                                                                                var_id, candidate,
-                                                                                window, cx,
-                                                                            );
-                                                                        },
-                                                                    );
-                                                                }),
+                                    .justify_end()
+                                    .gap_1()
+                                    .when(is_secret, |this| {
+                                        this.child(
+                                            div()
+                                                .id(SharedString::from(format!(
+                                                    "env-lock-{var_id}"
+                                                )))
+                                                .size(px(22.0))
+                                                .rounded(px(4.0))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .cursor_pointer()
+                                                .text_color(if row.revealed {
+                                                    t.accent_cyan
+                                                } else {
+                                                    t.text_muted
+                                                })
+                                                .hover(|s| s.bg(t.bg_hover))
+                                                .on_click(cx.listener(
+                                                    move |this, _, window, cx| {
+                                                        this.toggle_env_secret_visibility(
+                                                            var_id, window, cx,
                                                         );
-                                                    }
-                                                    menu
-                                                },
-                                            ),
-                                        ),
-                                    )
-                                    // Description
+                                                    },
+                                                ))
+                                                .child(if row.revealed {
+                                                    IconName::EyeOff
+                                                } else {
+                                                    IconName::Eye
+                                                }),
+                                        )
+                                    })
                                     .child(
                                         div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .text_size(px(12.0))
-                                            .text_color(t.text_secondary)
-                                            .child(
-                                                Input::new(&row.description)
-                                                    .appearance(false)
-                                                    .bordered(false)
-                                                    .focus_bordered(false),
-                                            ),
-                                    )
-                                    // Lock toggle + delete
-                                    .child(
-                                        div()
-                                            .w(px(52.0))
-                                            .flex_shrink_0()
+                                            .id(SharedString::from(format!("env-del-{var_id}")))
+                                            .size(px(22.0))
+                                            .rounded(px(4.0))
                                             .flex()
                                             .items_center()
-                                            .justify_end()
-                                            .gap_1()
-                                            .when(is_secret, |this| {
-                                                this.child(
-                                                    div()
-                                                        .id(SharedString::from(format!(
-                                                            "env-lock-{var_id}"
-                                                        )))
-                                                        .size(px(22.0))
-                                                        .rounded(px(4.0))
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_center()
-                                                        .cursor_pointer()
-                                                        .text_color(if row.revealed {
-                                                            t.accent_cyan
-                                                        } else {
-                                                            t.text_muted
-                                                        })
-                                                        .hover(|s| s.bg(t.bg_hover))
-                                                        .on_click(cx.listener(
-                                                            move |this, _, window, cx| {
-                                                                this.toggle_env_secret_visibility(
-                                                                    var_id, window, cx,
-                                                                );
-                                                            },
-                                                        ))
-                                                        .child(if row.revealed {
-                                                            IconName::EyeOff
-                                                        } else {
-                                                            IconName::Eye
-                                                        }),
-                                                )
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .text_color(t.text_muted)
+                                            .hover(|s| {
+                                                s.bg(t.bg_hover).text_color(t.status_danger)
                                             })
-                                            .child(
-                                                div()
-                                                    .id(SharedString::from(format!(
-                                                        "env-del-{var_id}"
-                                                    )))
-                                                    .size(px(22.0))
-                                                    .rounded(px(4.0))
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .cursor_pointer()
-                                                    .text_color(t.text_muted)
-                                                    .hover(|s| {
-                                                        s.bg(t.bg_hover).text_color(t.status_danger)
-                                                    })
-                                                    .on_click(cx.listener(
-                                                        move |this, _, window, cx| {
-                                                            this.delete_env_variable(
-                                                                var_id, window, cx,
-                                                            );
-                                                        },
-                                                    ))
-                                                    .child(IconName::Trash),
-                                            ),
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.delete_env_variable(var_id, window, cx);
+                                            }))
+                                            .child(IconName::Trash),
                                     )
-                            }),
-                    ),
-            )
+                                    .into_any_element();
+
+                                TableRow::new(vec![
+                                    toggle_cell,
+                                    key_cell,
+                                    value_cell,
+                                    type_cell,
+                                    desc_cell,
+                                    actions_cell,
+                                ])
+                                .auto_height()
+                                .opacity(if enabled { 1.0 } else { 0.55 })
+                            })
+                            .collect();
+
+                        let empty_state = div()
+                            .p_8()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .justify_center()
+                            .gap_2()
+                            .text_size(px(12.5))
+                            .text_color(t.text_muted)
+                            .child(if total_count == 0 {
+                                "No variables yet. Click + Add Variable to define your first environment variable."
+                            } else {
+                                "No variables match your filter."
+                            })
+                            .into_any_element();
+
+                        self.render_data_table(
+                            DataTableConfig::new(
+                                TableId::Environments,
+                                "env-manager-scroll",
+                                table_rows,
+                            )
+                            .header_height(32.0)
+                            .header_elevated(true)
+                            .header_semibold(true)
+                            .horizontal_padding(16.0)
+                            .row_padding_y(6.0)
+                            .empty_state(empty_state),
+                            cx,
+                        )
+                    }),
             )
             .into_any_element()
     }
